@@ -176,11 +176,41 @@ stress test then has no production path to exercise, and the data race returns.
 
 ## R-06 — No revalidation after exclusive access in cross-dimension lookup
 
-**Status:** pending.
-**Evidence:** `mixin/threading_compatibility/EntityReferenceMixin.java:34-39`, then vanilla
-`getEntity(level, clazz)`.
+**Status:** fixed; regression tests pass.
+**Evidence:** `mixin/fixes/entity_reference/EntityReferenceMixin.java:47-59` (before the fix). When
+the entity was not in the caller's level, the method read the owner from the per-tick
+`interdimensionalEntityInfo` snapshot, called `waitForExclusiveWorldAccess(false)`, and then
+returned `levelWithUUID.getEntity(uUID)` from the **pre-wait** level. The source carried the
+explicit `// TODO what if the entity changed dimensions in the meantime`.
 
-**Reproduction:** pending.
-**Root cause:** pending.
-**Fix:** pending.
-**Regression test:** pending.
+**Failure mode:** check-then-act. The entity can teleport to a third dimension while the lookup
+waits for exclusive access, so the lookup is performed against a level that no longer owns it and
+the caller can receive an entity that has just moved.
+
+**Root cause:** the owner level and the lookup result were not revalidated after the blocking
+exclusive-access acquisition.
+
+**Fix:** extracted `common/mixin_support/CrossDimensionLookup.java`:
+
+- same-level lookup first; no exclusive access is taken on a hit;
+- the owner snapshot is consulted before paying for exclusive access (a UUID that no other level
+  knows returns `null` without blocking);
+- after `waitForExclusiveWorldAccess(false)` the owner is **re-resolved** and the entity is looked
+  up again in that fresh owner;
+- the result is returned only if it is non-null, not removed, and `entity.level() == ownerLevel`.
+
+`fixes/entity_reference/EntityReferenceMixin` now delegates to it.
+
+**Reproduction / test:** `src/test/java/no2/worldthreader/entity_reference/CrossDimensionLookupTest.java`.
+It simulates the teleport-during-wait scenario (owner is the overworld before the wait and the
+nether afterwards) and asserts that the entity from the *new* owner is returned, that a
+disappearing owner or a removed entity yields `null`, that an entity outside the revalidated owner
+level is rejected, and that same-level/no-owner hits do not acquire exclusive access.
+
+**Trigger frequency:** the extra work only happens on a cross-dimension miss that the caller treats
+as "some other dimension claims this UUID": one extra `getUUIDLevel` scan plus one entity lookup
+after exclusive access. Same-level hits and unknown UUIDs take no exclusive access and no extra
+work. The scan is the same one that was already performed once before the wait.
+
+**Rollback:** revert to the single pre-wait owner lookup; the test
+`ownerIsReResolvedAfterAcquiringExclusiveAccess` fails (returns the stale overworld entity).
