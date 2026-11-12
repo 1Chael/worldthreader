@@ -214,3 +214,20 @@ work. The scan is the same one that was already performed once before the wait.
 
 **Rollback:** revert to the single pre-wait owner lookup; the test
 `ownerIsReResolvedAfterAcquiringExclusiveAccess` fails (returns the stale overworld entity).
+
+---
+
+## Follow-up — per-server debug flag
+
+**Status:** done; regression test passes.
+
+`WorldThreadingManager.DEBUG` was a `public static boolean`, so a restarted integrated server or
+two server instances shared debug state. It is now a per-server `volatile boolean debug`
+(`WorldThreadingManager`), synchronized from the unchanged `worldthreader:debug` game rule
+(default still `false`) by `ModGameRules.syncDebugFlag`, and read through
+`WorldThreadingManager.isDebugging(level)` / `isDebug()`. `ServerChunkCacheMixin` resolves the
+flag from its own `ServerChunkCache.level`'s server, so there is no static read path left.
+
+`src/test/java/no2/worldthreader/thread/WorldThreadingManagerDebugTest.java` asserts that two
+managers have independent flags and that no static `debug`/`DEBUG` field exists.
+

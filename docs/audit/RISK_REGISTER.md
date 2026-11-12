@@ -93,7 +93,7 @@ Verified build state on 26.2:
   `RECEIVE_TELEPORTS`.
 - **Debug detection:** only `debug/ServerChunkCacheMixin.java` exists. It wraps `getChunk` /
   `getChunkFuture` and logs when a thread other than `mainThread` accesses a non-`FULL` chunk,
-  gated by the static `WorldThreadingManager.DEBUG`
+  gated by the per-server `WorldThreadingManager` debug flag
   (`debug/ServerChunkCacheMixin.java:50-59`). It does **not** detect entity, block-entity,
   block-state, POI, scoreboard, or arbitrary `Level` access; it does not deduplicate or rate-limit;
   it prints a raw stack trace to stderr, not a structured report.
@@ -202,7 +202,7 @@ shared mutation.
 | `currentlyArrivingEntity`/`currentlyDepartingPassenger` | `dimension_change/ServerLevelMixin:36-38` | DIM | Expected per-destination-thread; departure side is per-source |
 | `WorldThreadingManager.worldThreads` / `worldThreads2OwnedObjects` | `WorldThreadingManager:40-41,68-83` | **UNSAFE at construction** | `fastutil` maps mutated while threads start (R-01); read-only afterwards |
 | `isMultiThreadedPhase` | `WorldThreadingManager:53,127-133` | GRD | Non-volatile; ordered for tick path by phaser, but read by console/netty threads |
-| `DEBUG` | `WorldThreadingManager:35` | **UNSAFE (benign-ish)** | Global static, written by gamerule sync on main thread, read by all |
+| `debug` (was `DEBUG`) | `WorldThreadingManager:39` | **SAFE** | Per-server `volatile` flag; written on the main thread from the game rule, read by the owning server's threads |
 | `crashReport` | `WorldThreadingManager:54` | GRD | Guarded by `synchronized handleCrash` / main-thread read |
 | `lastPlayerInfos`, `interdimensionalEntityInfo` | `WorldThreadingManager:56-57` | GRD | Replaced/cleared on main thread between barriers; read during tick |
 | `ThrownEnderpearl.hasServerPlayerAsOwner` | `.../ThrownEnderpearlMixin:31` | **UNSAFE-unknown** | Non-volatile cross-thread flag (R-05) |
@@ -325,9 +325,11 @@ Each confirmed race must get a minimal repro and a regression test before it is 
 - **Severity:** MEDIUM–HIGH (stale reads; more likely to cause wrong behavior than a crash).
 - **Classification:** UNSAFE-unknown until each read site is proven ordered.
 - **Evidence:**
-  - `WorldThreadingManager.DEBUG` is `public static boolean` (`:35`), written by
-    `ModGameRules.syncDebugFlag` from the main thread (`core/MinecraftServerMixin:70`) and read by
-    every world thread (`debug/ServerChunkCacheMixin:51`, `WorldThreadingManager:250,290,321`).
+  - **RESOLVED:** `WorldThreadingManager.DEBUG` used to be `public static boolean`; it is now the
+    per-server `volatile boolean debug` (`WorldThreadingManager:39`), set through
+    `ModGameRules.syncDebugFlag` and read through `WorldThreadingManager.isDebugging(level)`
+    (`debug/ServerChunkCacheMixin`). There is no shared static state any more, so a restarted
+    integrated server or a second instance cannot inherit the previous flag.
   - `WorldThreadingManager.isMultiThreadedPhase` is a plain boolean (`:53`), written on the main
     thread (`core/MinecraftServerMixin:80,91`), read by world and non-world threads
     (`WorldThreadingManager:127-133`, used in `hasToAcquireExclusiveAccessBeforeAccessing`,
@@ -351,13 +353,14 @@ Each confirmed race must get a minimal repro and a regression test before it is 
   paths reached from netty/console/other mods with no such edge.
 - **Proposed fix:** classify each field and either (a) make it `volatile` with a comment naming
   the ordering argument, (b) replace with `VarHandle` acquire/release where a full fence is too
-  strong, or (c) confine it to the owning thread and pass it explicitly. `DEBUG` should be
-  `volatile` (cheap; read once per chunk access) or a `static final` holder updated through a
-  `VarHandle`; document why `isMultiThreadedPhase` is safe on the tick path and make it
-  `volatile` if any non-phaser thread can read it. Remove the `TODO` in `ThrownEnderpearlMixin`
-  by either adding a multithread check or documenting the ownership argument.
+  strong, or (c) confine it to the owning thread and pass it explicitly. The debug flag is now a
+  per-server `volatile` (resolved above); document why `isMultiThreadedPhase` is safe on the tick
+  path and make it `volatile` if any non-phaser thread can read it. Remove the `TODO` in
+  `ThrownEnderpearlMixin` by either adding a multithread check or documenting the ownership
+  argument.
 - **Test:** JCStress/VarHandle publication tests for the flags the mod owns; a targeted test that
-  flips `DEBUG` from the main thread and observes it in a world thread after a barrier.
+  flips the per-server debug flag on the main thread and observes it in a world thread after a
+  barrier.
 
 ### R-06 — `EntityReferenceMixin.getEntityInAnyDimension` can return an entity that changed dimension
 
@@ -422,7 +425,7 @@ Each confirmed race must get a minimal repro and a regression test before it is 
   clean because the one check is quiet).
 - **Classification:** observability gap, not a race itself.
 - **Evidence:** `debug/ServerChunkCacheMixin.java` only covers `ServerChunkCache#getChunk` /
-  `getChunkFuture` for non-`FULL` statuses, gated on `WorldThreadingManager.DEBUG`
+  `getChunkFuture` for non-`FULL` statuses, gated on the per-server debug flag
   (`:50-59`). No entity, block-entity, block-state, POI, scoreboard, `Level`-wide, or
   `SavedData` checks. No dedup/rate limit; every violation prints a full stack trace.
 - **Failure mode:** an illegal access goes undetected; or debug mode floods the log and hides the
@@ -430,8 +433,8 @@ Each confirmed race must get a minimal repro and a regression test before it is 
 - **Confidence:** CONFIRMED.
 - **Proposed fix:** build the central `ThreadOwnership`/`runOnOwner` API described in Phase 3,
   extend the existing check (do not replace it), and record violations as `(site, owner,
-  accessing thread)` with once-per-site logging plus a per-tick counter. Keep it free when
-  `DEBUG` is off (static final / `VarHandle`-read flag).
+  accessing thread)` with once-per-site logging plus a per-tick counter. Keep it free when the
+  per-server debug flag is off (a `volatile` boolean read once per chunk access).
 - **Test:** a test-only illegal access must be reported exactly once with owner and site, and not
   reported when `debug` is off.
 

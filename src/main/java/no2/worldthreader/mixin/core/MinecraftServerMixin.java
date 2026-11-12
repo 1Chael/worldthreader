@@ -54,6 +54,8 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 
 		if (this.getGameRules().get(ModGameRules.ACTIVE)) {
 			this.worldThreadingManager = new WorldThreadingManager((MinecraftServer) (Object) this);
+			// The manager now exists, so it can receive the per-server debug flag.
+			ModGameRules.syncDebugFlag((MinecraftServer) (Object) this);
 		}
 	}
 

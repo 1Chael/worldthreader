@@ -30,7 +30,13 @@ import static no2.worldthreader.init.ModGameRules.INITIAL_FALSE;
 
 public class WorldThreadingManager {
 
-	public static boolean DEBUG = INITIAL_FALSE; //This should not be static, but it is used for debugging only
+	/**
+	 * Per-server debug flag. It is synchronized from the {@code worldthreader:debug} game rule on
+	 * the main thread before the parallel phase and read by the dimension threads, hence
+	 * {@code volatile}. Deliberately not static: a restarted integrated server or several server
+	 * instances must not share debug state.
+	 */
+	private volatile boolean debug = INITIAL_FALSE;
 
 	private final MinecraftServer server;
 	private final Phaser tickBarrier;
@@ -80,6 +86,24 @@ public class WorldThreadingManager {
 
 	public int numberOfLevels() {
 		return this.worldThreadSet.size();
+	}
+
+	public boolean isDebug() {
+		return this.debug;
+	}
+
+	public void setDebug(boolean debug) {
+		this.debug = debug;
+	}
+
+	/**
+	 * Reads the debug flag of the server that owns {@code level}. There is no shared static flag,
+	 * so two server instances (or a restarted integrated server) keep independent state.
+	 */
+	public static boolean isDebugging(ServerLevel level) {
+		return level.getServer() != null
+				&& ((MinecraftServerExtended) level.getServer()).worldthreader$getThreadingManager() instanceof WorldThreadingManager manager
+				&& manager.isDebug();
 	}
 
 	public static void ensureExclusiveScoreboardAccess(MinecraftServer server) {
@@ -242,7 +266,7 @@ public class WorldThreadingManager {
 		Thread currentThread = Thread.currentThread();
 		Thread thread = this.threadWithExclusiveWorldAccess.get();
 
-		if (DEBUG) {
+		if (this.debug) {
 			if (thread != currentThread) {
                 WorldThreaderMod.LOGGER.info("Thread {} is requesting exclusive world access", currentThread);
 				WorldThreaderMod.LOGGER.info("This slows down the game, but at least doesn't break it.");
@@ -282,7 +306,7 @@ public class WorldThreadingManager {
 
 		//Now we have exclusive world access.
 		this.setOwnershipOfAllThreadOwnedObjects(currentThread);
-		if (DEBUG) {
+		if (this.debug) {
 			WorldThreaderMod.LOGGER.info("Thread {} has acquired exclusive world access", currentThread.getName());
 			WorldThreaderMod.LOGGER.info("Total threads requesting exclusive world access: {}", this.threadsRequestingExclusiveWorldAccess.get());
         }
@@ -313,7 +337,7 @@ public class WorldThreadingManager {
 		if (thread != null && thread == Thread.currentThread()) {
 			this.resetOwnershipOfAllThreadOwnedObjects();
 			int threadsRequestingExclusiveAccess = this.threadsRequestingExclusiveWorldAccess.decrementAndGet();
-			if (DEBUG) {
+			if (this.debug) {
 				WorldThreaderMod.LOGGER.info("Thread {} releasing exclusive world access", thread.getName());
 				WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", threadsRequestingExclusiveAccess);
 			}

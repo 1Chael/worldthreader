@@ -6,6 +6,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.gamerules.GameRule;
 import net.minecraft.world.level.gamerules.GameRuleCategory;
 import no2.worldthreader.WorldThreaderMod;
+import no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended;
 import no2.worldthreader.common.thread.WorldThreadingManager;
 import org.jetbrains.annotations.NotNull;
 
@@ -25,7 +26,11 @@ public class ModGameRules {
 
 	public static void syncDebugFlag(MinecraftServer server) {
 		if (DEBUG != null) {
-			WorldThreadingManager.DEBUG = server.getGameRules().get(DEBUG);
+			WorldThreadingManager worldThreadingManager =
+					((MinecraftServerExtended) server).worldthreader$getThreadingManager();
+			if (worldThreadingManager != null) {
+				worldThreadingManager.setDebug(server.getGameRules().get(DEBUG));
+			}
 		}
 	}
 }
