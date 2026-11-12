@@ -12,6 +12,7 @@ import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.WritableLevelData;
 import no2.worldthreader.common.WorldThreaderTickPhase;
 import no2.worldthreader.common.dimension_change.DimensionChangeHelper;
+import no2.worldthreader.common.dimension_change.TeleportInbox;
 import no2.worldthreader.common.dimension_change.TeleportedEntityInfo;
 import no2.worldthreader.common.mixin_support.interfaces.ServerWorldExtended;
 import org.jetbrains.annotations.NotNull;
@@ -19,8 +20,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 
-import java.util.ArrayList;
-import java.util.Map;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -29,7 +29,7 @@ import java.util.function.Consumer;
 public abstract class ServerLevelMixin extends Level implements ServerWorldExtended {
 
     @Unique
-    private final Map<ResourceKey<Level>, ArrayList<TeleportedEntityInfo>> receivedEntities = new ConcurrentHashMap<>();
+    private final TeleportInbox<TeleportedEntityInfo> receivedEntities = new TeleportInbox<>();
     @Unique
     private final Set<TeleportedEntityInfo> failedTeleports = new ConcurrentHashMap<TeleportedEntityInfo, Object>().keySet(new Object());
     @Unique
@@ -49,22 +49,19 @@ public abstract class ServerLevelMixin extends Level implements ServerWorldExten
 
     @Override
     public void worldthreader$receiveTeleportedEntity(ResourceKey<Level> source, TeleportedEntityInfo teleportedEntityInfo) {
-        ArrayList<TeleportedEntityInfo> teleportedEntities = this.receivedEntities.computeIfAbsent(source, (ResourceKey<Level> s) -> new ArrayList<>());
-        teleportedEntities.add(teleportedEntityInfo);
+        this.receivedEntities.add(source, teleportedEntityInfo);
     }
 
     @Override
     public void worldthreader$finishReceivingTeleportedEntities(Consumer<Entity> entityAdditionalTickConsumer) {
         Set<ResourceKey<Level>> levelKeys = this.getServer().levelKeys();
         for (ResourceKey<Level> source : levelKeys) {
-            ArrayList<TeleportedEntityInfo> teleportedEntityList = this.receivedEntities.remove(source);
-            if (teleportedEntityList != null) {
-                for (TeleportedEntityInfo teleportedEntity : teleportedEntityList) {
-                    try {
-                        DimensionChangeHelper.nonPassengerArriveInWorld(teleportedEntity, teleportedEntity.oldEntityObject(), (ServerLevel) (Object) this, (ServerLevel) teleportedEntity.oldEntityObject().level(), entityAdditionalTickConsumer);
-                    } catch (Exception e) {
-                        throw new IllegalStateException("Worldthreader: Failed to receive teleported entity: " + teleportedEntity + " in dimension " + this.dimension() + "!", e);
-                    }
+            List<TeleportedEntityInfo> teleportedEntityList = this.receivedEntities.drain(source);
+            for (TeleportedEntityInfo teleportedEntity : teleportedEntityList) {
+                try {
+                    DimensionChangeHelper.nonPassengerArriveInWorld(teleportedEntity, teleportedEntity.oldEntityObject(), (ServerLevel) (Object) this, (ServerLevel) teleportedEntity.oldEntityObject().level(), entityAdditionalTickConsumer);
+                } catch (Exception e) {
+                    throw new IllegalStateException("Worldthreader: Failed to receive teleported entity: " + teleportedEntity + " in dimension " + this.dimension() + "!", e);
                 }
             }
         }

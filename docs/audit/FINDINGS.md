@@ -65,15 +65,33 @@ returns to the buggy behavior.
 
 ## R-02 — Cross-dimension inbox value is a plain `ArrayList`
 
-**Status:** pending.
-**Evidence:** `mixin/dimension_change/ServerLevelMixin.java:32,51-53`; writers on different
+**Status:** fixed; regression test passes.
+**Evidence:** `mixin/dimension_change/ServerLevelMixin.java:32,51-53` (before the fix) declared a
+`ConcurrentHashMap<ResourceKey<Level>, ArrayList<TeleportedEntityInfo>>`. Writers run on different
 source dimension threads (`departure/EntityMixin.java:145`,
-`departure/ServerPlayerMixin.java:66`).
+`departure/ServerPlayerMixin.java:66`), so two source threads can `add` to the same destination's
+list concurrently during `WORLD_TICK`. The destination only drains in `RECEIVE_TELEPORTS`, after
+the within-tick barrier, so the race is between the writers.
 
-**Reproduction:** pending.
-**Root cause:** pending.
-**Fix:** pending.
-**Regression test:** pending.
+**Reproduction / test:** `src/test/java/no2/worldthreader/dimension_change/TeleportInboxTest.java`
+runs 8 writer threads (160,000 teleports) against one destination inbox, then drains and asserts
+no entry was lost or duplicated.
+
+Observed failure with the original `ArrayList` value:
+
+```
+TeleportInboxTest > concurrentWritersDoNotLoseOrCorruptEntries() FAILED
+  teleports were lost ==> expected: <160000> but was: <67157>
+```
+
+**Root cause:** `ConcurrentHashMap` protects the map, not the `ArrayList` value.
+
+**Fix:** extracted the hand-off into `common/dimension_change/TeleportInbox.java` and replaced the
+value with a `ConcurrentLinkedQueue` (lock-free MPSC). The per-source key still separates ordering
+domains and only the destination thread drains; `drain` snapshots into an `ArrayList` for the
+existing arrival loop. `ServerLevelMixin` now delegates to it. No `synchronized` is used.
+
+**Rollback:** revert to the map-of-lists version; the test fails again.
 
 ---
 
