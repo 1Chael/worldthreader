@@ -129,14 +129,48 @@ the mutable fastutil maps directly; the crash path uses `removeIf`/`forEach`/`is
 
 ## R-03 — `EntityReference.entity` multi-writer lazy cache
 
-**Status:** pending. Approved shape: atomic/VarHandle publication + revalidation
-(not a per-dimension cache yet).
-**Evidence:** `mixin/threading_compatibility/EntityReferenceMixin.java:23-24,47-75`.
+**Status:** fixed; regression tests pass (JUnit stress + JCStress).
+**Evidence:** `mixin/threading_compatibility/EntityReferenceMixin.java:47-75` (before the fix) read
+`this.entity.right()`, called `storedEntity.isRemoved()`, and **wrote**
+`this.entity = Either.left(...)` / `Either.right(...)` from whatever dimension thread called it.
+The field is a plain `Either<UUID, StoredEntityType>` with no `volatile` and no atomic
+publication. Two dimensions resolving the same cross-dimension reference can overwrite each
+other's cache with a reference valid for the other dimension.
 
-**Reproduction:** pending (JCStress/Lincheck publication test).
-**Root cause:** pending.
-**Fix:** pending.
-**Regression test:** pending.
+**Root cause:** a single lazily resolved cache is shared by all dimension threads and is read and
+written through a plain field. The lazy write races with concurrent readers and writers, and the
+cached entry is not revalidated after the (possibly blocking) UUID lookup.
+
+**Fix (approved shape: atomic publication + revalidation, no per-dimension cache):**
+
+- Extracted `common/mixin_support/EntityReferenceCache.java`. It holds the state in an
+  `AtomicReference<Either<UUID, T>>`; every read is a `get()` and every publication a
+  `compareAndSet` (or `set` for the constructor/vanilla refresh), so no plain-field race remains.
+- `EntityReferenceMixin` seeds the mirror on construction and refreshes it after vanilla's
+  `getEntity(UUIDLookup, Class)` writes its own field. `worldthreader$getEntitySameDimension`
+  now only reads the mirror.
+- Every returned/published entity is checked against the caller's dimension. A cached
+  foreign-dimension entity is never returned, and a lookup result is revalidated after the
+  lookup before it is published (the R-06 check-then-act window). A removed entity is dropped
+  from the cache and re-resolved through the UUID.
+- Debug/test seam: `EntityReferenceCache` is Minecraft-free apart from `UniquelyIdentifyable`,
+  so the race can be tested without a real `Level`/`Entity`.
+
+**Regression tests:**
+
+- `src/test/java/no2/worldthreader/threading_compatibility/EntityReferenceCacheTest.java`
+  - a cached foreign-dimension entity is never returned;
+  - a removed entity is dropped and replaced through the lookup;
+  - an entity that moved during the lookup is rejected and not published;
+  - 20,000 rounds x 8 concurrent resolvers (two dimensions): no resolver ever observes a
+    foreign entity, and every resolution is either the correct entity or `null`.
+- `src/jcstress/java/no2/worldthreader/concurrent/EntityReferenceCacheJcStress.java`: a
+  `@JCStressTest` with an overworld actor and a nether actor racing on the same publication.
+  Run with `./gradlew jcstress --tests EntityReferenceCacheJcStress`. Local result: 16/16
+  results passed, no interesting/failed/error tests.
+
+**Rollback:** revert to the plain `entity` field and delete `EntityReferenceCache`; the JUnit
+stress test then has no production path to exercise, and the data race returns.
 
 ---
 

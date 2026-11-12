@@ -4,6 +4,7 @@ plugins {
     id 'net.fabricmc.fabric-loom' version '1.16-SNAPSHOT'
     id 'maven-publish'
     id "me.modmuss50.mod-publish-plugin" version "2.1.0"
+    id "io.github.reyerizo.gradle.jcstress" version "1.0.0"
 }
 
 version = project.mod_version
@@ -49,6 +50,15 @@ sourceSets {
         java.srcDir("src/gametest/java")
         resources.srcDir("src/gametest/resources")
 
+        compileClasspath += main.compileClasspath
+        runtimeClasspath += main.runtimeClasspath
+        compileClasspath += main.output
+        runtimeClasspath += main.output
+    }
+
+    // JCStress discovers tests in src/jcstress/java and needs the main output + Minecraft
+    // classpath (the publication-race test uses Minecraft's UniquelyIdentifyable).
+    jcstress {
         compileClasspath += main.compileClasspath
         runtimeClasspath += main.runtimeClasspath
         compileClasspath += main.output
