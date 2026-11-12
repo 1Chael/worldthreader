@@ -32,7 +32,16 @@ dependencies {
 
     implementation fabricApi.module("fabric-gametest-api-v1", project.fabric_version)
 
+    // Unit tests run through Fabric Loader JUnit so that mixins are applied to the
+    // Minecraft classes, exactly as they are at runtime.
     testImplementation "net.fabricmc:fabric-loader-junit:${project.loader_version}"
+    testImplementation platform("org.junit:junit-bom:5.14.4")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+test {
+    useJUnitPlatform()
 }
 
 sourceSets {

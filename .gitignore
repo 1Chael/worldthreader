@@ -121,4 +121,5 @@ run/
 
 remappedSrc/**
 src/test/**
+!src/test/**
 logs/**
