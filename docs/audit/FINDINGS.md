@@ -97,14 +97,33 @@ existing arrival loop. `ServerLevelMixin` now delegates to it. No `synchronized`
 
 ## R-01 — Threads start during thread-map construction
 
-**Status:** pending.
-**Evidence:** `common/thread/WorldThreadingManager.java:71-83`; thread body reads
-`worldThreads` in `isWorldThread` (`:135-137`) from `tickBarrier()` (`:219`).
+**Status:** fixed; regression test passes.
+**Evidence:** `common/thread/WorldThreadingManager.java:71-83` (before the fix) started each world
+thread inside the loop that was still filling the non-thread-safe `fastutil` maps
+`worldThreads` and `worldThreads2OwnedObjects`. The new thread immediately calls
+`tickBarrier()` → `isWorldThread()` → `worldThreads.containsKey(...)`, and can also observe a
+short `numberOfLevels()`.
 
-**Reproduction:** pending.
-**Root cause:** pending.
-**Fix:** pending.
-**Regression test:** pending.
+**Reproduction / test:** `src/test/java/no2/worldthreader/thread/WorldThreadSetTest.java`.
+
+The original race window is a construction-time scheduling race, so the test pins the
+*structure* that removes it:
+- `registrationDoesNotStartThreadsAndStartupPublishesTheCompleteSet()` asserts no registered thread
+  is alive before `startAll()`, then asserts every thread observes the full set and its own
+  membership.
+- Reintroducing `thread.start()` in `register` (the old behavior) fails the test deterministically
+  with `IllegalThreadStateException` from the subsequent `startAll()` and the `isAlive()` checks.
+- `registrationAfterStartupFailsFast()` prevents late mutation of the published set.
+- `lookupUsesTheThreadIdentity()` covers `isWorldThread`/`isWorldThreadOf`.
+
+**Root cause:** registration and startup were interleaved; `Thread.start()` was the only
+happens-before edge, but it happened before publication was complete.
+
+**Fix:** extracted `common/thread/WorldThreadSet.java`. It builds both maps and the pending thread
+list first, then `startAll()` publishes and starts them. `WorldThreadingManager` no longer holds
+the mutable fastutil maps directly; the crash path uses `removeIf`/`forEach`/`isEmpty` on the set.
+
+**Rollback:** revert to the two map fields and start inside the loop; the test fails again.
 
 ---
 

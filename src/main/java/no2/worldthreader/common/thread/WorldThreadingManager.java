@@ -1,9 +1,7 @@
 package no2.worldthreader.common.thread;
 
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import net.minecraft.CrashReport;
 import net.minecraft.CrashReportCategory;
 import net.minecraft.ReportedException;
@@ -37,8 +35,7 @@ public class WorldThreadingManager {
 	private final MinecraftServer server;
 	private final Phaser tickBarrier;
 	private final Phaser withinTickBarrier;
-	private final Reference2ReferenceLinkedOpenHashMap<Thread, ResourceKey<Level>> worldThreads;
-	private final Reference2ReferenceOpenHashMap<Thread, ThreadOwnedObject[]> worldThreads2OwnedObjects;
+	private final WorldThreadSet worldThreadSet;
 
 
 	private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
@@ -65,26 +62,24 @@ public class WorldThreadingManager {
 		this.withinTickBarrier = new Phaser();
 		this.tickBarrier.register();
 
-		this.worldThreads = new Reference2ReferenceLinkedOpenHashMap<>();
-		this.worldThreads2OwnedObjects = new Reference2ReferenceOpenHashMap<>();
+		this.worldThreadSet = new WorldThreadSet();
 
 		Iterable<ServerLevel> worlds = this.server.getAllLevels();
 		for (ServerLevel world : worlds) {
 			ThreadOwnedObject[] worldThreadOwned = {((ThreadOwnedObject) world), (ThreadOwnedObject) world.getChunkSource()};
 			Thread worldThread = new Thread(() -> ServerWorldTicking.runWorldThread(server, this, world, worldThreadOwned));
 			ThreadHelper.setWorldThreadName(worldThread, world);
-			this.worldThreads2OwnedObjects.put(worldThread, worldThreadOwned);
-			//Insert the worlds in ticking order
-			this.worldThreads.put(worldThread, world.dimension());
-
-            this.tickBarrier.register();
+			this.worldThreadSet.register(worldThread, world.dimension(), worldThreadOwned);
+			this.tickBarrier.register();
 			this.withinTickBarrier.register();
-			worldThread.start();
 		}
+		// Start only after every registration above, so a world thread never observes a
+		// partially constructed thread set (R-01).
+		this.worldThreadSet.startAll();
 	}
 
 	public int numberOfLevels() {
-		return this.worldThreads.size();
+		return this.worldThreadSet.size();
 	}
 
 	public static void ensureExclusiveScoreboardAccess(MinecraftServer server) {
@@ -133,11 +128,11 @@ public class WorldThreadingManager {
 	}
 
 	public boolean isWorldThread(Thread thread) {
-		return this.worldThreads.containsKey(thread);
+		return this.worldThreadSet.isWorldThread(thread);
 	}
 
     public boolean isWorldThreadOf(ResourceKey<Level> dimension) {
-		return dimension.equals(this.worldThreads.get(Thread.currentThread()));
+		return this.worldThreadSet.isWorldThreadOf(Thread.currentThread(), dimension);
 	}
 
     public boolean isWorldThreadOf(ServerLevel serverLevel) {
@@ -294,20 +289,20 @@ public class WorldThreadingManager {
     }
 
 	private void setOwnershipOfAllThreadOwnedObjects(Thread currentThread) {
-		for (ThreadOwnedObject[] threadOwnedObjects : this.worldThreads2OwnedObjects.values()) {
+		this.worldThreadSet.forEachOwned((owner, threadOwnedObjects) -> {
 			for (ThreadOwnedObject threadOwnedObject : threadOwnedObjects) {
 				if (threadOwnedObject != null) {
 					threadOwnedObject.worldthreader$setOwningThread(currentThread);
 				}
 			}
-		}
+		});
     }
 
 	private void resetOwnershipOfAllThreadOwnedObjects() {
-        this.worldThreads2OwnedObjects.forEach((key, threadOwnedObjects) -> {
+        this.worldThreadSet.forEachOwned((owner, threadOwnedObjects) -> {
             for (ThreadOwnedObject threadOwnedObject : threadOwnedObjects) {
                 if (threadOwnedObject != null) {
-                    threadOwnedObject.worldthreader$setOwningThread(key);
+                    threadOwnedObject.worldthreader$setOwningThread(owner);
                 }
             }
         });
@@ -356,7 +351,7 @@ public class WorldThreadingManager {
 		if (this.crashReport != null) {
 			System.err.println("Server crash report created. Giving threads a chance to finish gracefully...");
 			//Give all world threads the opportunity to finish gracefully.
-			this.worldThreads.keySet().removeIf(thread -> {
+			this.worldThreadSet.removeIf(thread -> {
 				try {
 					thread.join(1000);
 				} catch (InterruptedException ignored) {
@@ -365,7 +360,7 @@ public class WorldThreadingManager {
 				return !thread.isAlive();
 			});
 			this.withinTickBarrier.forceTermination();
-			this.worldThreads.keySet().removeIf(thread -> {
+			this.worldThreadSet.removeIf(thread -> {
 				try {
 					thread.join(1000);
 				} catch (InterruptedException ignored) {
@@ -374,9 +369,9 @@ public class WorldThreadingManager {
 				return !thread.isAlive();
 			});
 
-			if (!this.worldThreads.isEmpty()) {
+			if (!this.worldThreadSet.isEmpty()) {
 				CrashReportCategory levelThreadsNotFinishedGracefully = this.crashReport.addCategory("Level threads not finished gracefully");
-				this.worldThreads.forEach((thread, level) -> {
+				this.worldThreadSet.forEach((thread, level) -> {
 					//Append to crash report
 					levelThreadsNotFinishedGracefully.setDetail("Level", level);
 					levelThreadsNotFinishedGracefully.setDetail("Thread", thread);
