@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,6 +53,21 @@ public abstract class ScoreMixin implements AtomicArithmeticScore {
     @Override
     public int worldthreader$compareExchangeValue(int expectedValue, int newValue) {
         return this.atomicValue.compareAndExchange(expectedValue, newValue);
+    }
+
+    /**
+     * @author 2No2Name
+     * @reason pack() reads the vanilla fields directly, which would bypass the atomic mirrors and
+     * persist stale/default scoreboard data. Persist the mirrors instead.
+     */
+    @Overwrite
+    public Score.Packed pack() {
+        return new Score.Packed(
+                this.atomicValue.get(),
+                this.atomicLocked.get(),
+                Optional.ofNullable(this.atomicDisplay.get()),
+                Optional.ofNullable(this.atomicNumberFormat.get())
+        );
     }
 
     /**
