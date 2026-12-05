@@ -2,6 +2,8 @@ package no2.worldthreader;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import no2.worldthreader.common.StartupCompatReport;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.Blocks;
 import no2.worldthreader.common.mixin_support.interfaces.BeforeThreadingInitialization;
@@ -21,6 +23,8 @@ public class WorldThreaderMod implements ModInitializer {
 
         ServerLevelEvents.LOAD.register((server, world) -> ((MinecraftServerExtended) server).worldthreader$onLevelAddedOrRemoved());
         ServerLevelEvents.UNLOAD.register((server, world) -> ((MinecraftServerExtended) server).worldthreader$onLevelAddedOrRemoved());
+        // Read-only startup compatibility report; never changes behavior.
+        ServerLifecycleEvents.SERVER_STARTED.register(StartupCompatReport::write);
 	}
 
 	public static void initializeBeforeThreading(MinecraftServer server) {

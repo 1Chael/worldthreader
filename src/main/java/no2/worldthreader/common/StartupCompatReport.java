@@ -1,0 +1,156 @@
+package no2.worldthreader.common;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
+import net.fabricmc.loader.api.Version;
+import net.fabricmc.loader.api.metadata.ModDependency;
+import net.fabricmc.loader.api.metadata.ModMetadata;
+import net.minecraft.server.MinecraftServer;
+import no2.worldthreader.WorldThreaderMixinPlugin;
+import no2.worldthreader.WorldThreaderMod;
+
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Read-only startup compatibility report. Writes to log and
+ * {@code logs/worldthreader-startup.txt}. <b>Never changes behavior.</b> Reports Worldthreader +
+ * Minecraft versions, `active`/`debug`, loaded mods in a configurable risky list, mods whose
+ * declared Minecraft dependency does not include the running version, and mixins that failed to
+ * apply. Auto-disables nothing.
+ */
+public final class StartupCompatReport {
+
+    public static final String DEFAULT_RISKY = "C2ME,ScalableLux,VMP,Lithium,servercore,alternate-current,Ledger,antixray,Krypton,FerriteCore";
+
+    private StartupCompatReport() {}
+
+    public static void write(MinecraftServer server) {
+        try {
+            StringBuilder sb = new StringBuilder(4096);
+            String mcVersion = safeMinecraftVersion(server);
+            String wtVersion = worldthreaderVersion();
+            sb.append("=== Worldthreader startup compatibility report ===\n");
+            sb.append("minecraft=").append(mcVersion).append('\n');
+            sb.append("worldthreader=").append(wtVersion).append('\n');
+            sb.append("active=").append(active(server)).append('\n');
+            sb.append("debug=").append(debug(server)).append('\n');
+
+            // Risky mods
+            List<String> risky = riskyList();
+            sb.append("riskyMods=").append(risky).append('\n');
+            List<ModContainer> loaded = new ArrayList<>(FabricLoader.getInstance().getAllMods());
+            sb.append("loadedModCount=").append(loaded.size()).append('\n');
+            List<String> riskyLoaded = new ArrayList<>();
+            for (ModContainer mod : loaded) {
+                String id = mod.getMetadata().getId();
+                String name = mod.getMetadata().getName();
+                if (matchesRisky(risky, id, name)) riskyLoaded.add(id + " (" + name + ") " + mod.getMetadata().getVersion().getFriendlyString());
+            }
+            sb.append("riskyLoaded=").append(riskyLoaded).append('\n');
+
+            // Minecraft dependency mismatch
+            List<String> mismatch = new ArrayList<>();
+            Version mc = parseVersion(mcVersion);
+            for (ModContainer mod : loaded) {
+                ModMetadata md = mod.getMetadata();
+                for (ModDependency dep : md.getDepends()) {
+                    if ("minecraft".equals(dep.getModId())) {
+                        boolean ok = false;
+                        try { ok = mc != null && dep.matches(mc); } catch (Throwable ignored) {}
+                        if (!ok) mismatch.add(md.getId() + " requires " + dep.getVersionRequirements() + " running=" + mcVersion);
+                    }
+                }
+            }
+            sb.append("minecraftDependencyMismatch=").append(mismatch).append('\n');
+
+            // Mixin apply state
+            WorldThreaderMixinPlugin plugin = worldthreaderPlugin();
+            sb.append("worldthreaderMixinsApplied=").append(plugin == null ? 0 : plugin.appliedMixins().size()).append('\n');
+            sb.append("worldthreaderMixinApplyErrors=").append(plugin == null ? List.of() : plugin.mixinApplyErrors()).append('\n');
+            sb.append("disabledMixinGroups=").append(plugin == null ? List.of() : plugin.disabledMixinGroups()).append('\n');
+            sb.append("unknownDisabledMixinGroups=").append(plugin == null ? List.of() : plugin.unknownDisabledGroups()).append('\n');
+            sb.append("=== end report (no behavior changed) ===\n");
+
+            String report = sb.toString();
+            WorldThreaderMod.LOGGER.info("Worldthreader startup report:\n{}", report);
+            writeFile(server, report);
+        } catch (Throwable ignored) {
+            // startup report must never affect gameplay
+        }
+    }
+
+    private static boolean active(MinecraftServer server) {
+        try { return server.getGameRules().get(no2.worldthreader.init.ModGameRules.ACTIVE); } catch (Throwable ignored) { return false; }
+    }
+
+    private static boolean debug(MinecraftServer server) {
+        try { return server.getGameRules().get(no2.worldthreader.init.ModGameRules.DEBUG); } catch (Throwable ignored) { return false; }
+    }
+
+    private static String safeMinecraftVersion(MinecraftServer server) {
+        try { return server.getServerVersion(); } catch (Throwable ignored) { return "unknown"; }
+    }
+
+    private static String worldthreaderVersion() {
+        try {
+            return FabricLoader.getInstance().getModContainer("worldthreader")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
+        } catch (Throwable ignored) { return "unknown"; }
+    }
+
+    private static Version parseVersion(String s) {
+        try { return Version.parse(s); } catch (Throwable ignored) { return null; }
+    }
+
+    private static boolean matchesRisky(List<String> risky, String id, String name) {
+        String idL = id.toLowerCase();
+        String nameL = name == null ? "" : name.toLowerCase();
+        for (String r : risky) {
+            String rl = r.toLowerCase();
+            if (idL.contains(rl) || nameL.contains(rl)) return true;
+        }
+        return false;
+    }
+
+    private static List<String> riskyList() {
+        Set<String> risky = new LinkedHashSet<>(List.of(DEFAULT_RISKY.split(",")));
+        try {
+            Path config = FabricLoader.getInstance().getConfigDir().resolve(WorldThreaderMixinPlugin.CONFIG_NAME);
+            if (Files.exists(config)) {
+                try (Reader reader = Files.newBufferedReader(config, StandardCharsets.UTF_8)) {
+                    JsonObject obj = JsonParser.parseReader(reader).getAsJsonObject();
+                    JsonElement el = obj.get("riskyMods");
+                    if (el != null && el.isJsonArray()) {
+                        risky.clear();
+                        JsonArray arr = el.getAsJsonArray();
+                        for (JsonElement e : arr) if (e.isJsonPrimitive()) risky.add(e.getAsString());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return new ArrayList<>(risky);
+    }
+
+    private static WorldThreaderMixinPlugin worldthreaderPlugin() {
+        return WorldThreaderMixinPlugin.activePlugin;
+    }
+
+    private static void writeFile(MinecraftServer server, String report) {
+        try {
+            Path dir = server.getServerDirectory().resolve("logs");
+            Files.createDirectories(dir);
+            Files.writeString(dir.resolve("worldthreader-startup.txt"), report, StandardCharsets.UTF_8);
+        } catch (Throwable ignored) {}
+    }
+}
