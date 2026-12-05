@@ -231,3 +231,74 @@ flag from its own `ServerChunkCache.level`'s server, so there is no static read 
 `src/test/java/no2/worldthreader/thread/WorldThreadingManagerDebugTest.java` asserts that two
 managers have independent flags and that no static `debug`/`DEBUG` field exists.
 
+
+---
+
+## Hang findings (H-01..H-14) — Step 4A bookkeeping
+
+Copied from `docs/audit/HANG_AUDIT.md`. **No hang is PROVEN yet**; tiers are
+`PROVEN`/`STATIC`/`SUSPECTED`/`UNVERIFIED`. Hang class `DEADLOCK-POSSIBLE`/`LIVELOCK`/
+`STARVATION`/`UNBOUNDED-WAIT`/`SAFE`. No fixes applied. Concrete interleavings given. (R-05 etc.
+remain separate in `RISK_REGISTER.md`.) Ranking in `PROGRESS.md`.
+
+### H-01 — Barrier/phaser release not in `finally`; dying thread can stall the barrier  `STATIC` / `DEADLOCK-POSSIBLE`
+- `ServerWorldTicking.tickThreaded`: `withinTickBarrier()` ×5 **not in `finally`**; `try{…}catch(Throwable){delegateCrash}`.
+- `runWorldThread`: `tickBarrier()` not wrapped; `ThreadHelper.swapOnMultithreadTickStart/End` **outside** try; `releaseLevel()`+`ThreadLocals.remove` at end not `finally`.
+- `WorldThreadingManager.barrier`: `releaseLevel()` … `arrive` … `awaitAdvance` … `reacquireLevel()`; not `try/finally`.
+- **Interleaving:** world thread **A** throws `IllegalStateException("Failed to swap thread exclusive access!")` in `swapOnMultithreadTickStart` (ownership not `mainThread`, or a prior swap didn't roll back) → A does not reach `tickThreaded` try, does **not** `arrive` at `tickBarrier`, does **not** call `delegateCrash`/`handleCrash`, does **not** `forceTermination`, does **not** `releaseLevel`. Main + N-1 world threads parked in `tickBarrier`/`withinTickBarrier` waiting for A's arrival → total freeze. Same if `tickBarrier()` itself throws (`releaseLevel` `IllegalCallerException`, `reacquireLevel`, phaser). 
+- **Location:** `common/ServerWorldTicking.java:34,42,47,64,69,74,83,89`; `common/thread/ThreadHelper.java`; `WorldThreadingManager.barrier` ~236.
+- **Not PROVEN.** Step 3/5 + 4C fault injection.
+
+### H-02 — `waitForExclusiveWorldAccess` unbounded + two-way cycle + `handleCrash`/`terminate` don't wake semaphores + counter not reset  `STATIC`+`SUSPECTED` / `DEADLOCK-POSSIBLE`+`UNBOUNDED-WAIT`
+- `Semaphore.acquireUninterruptibly(toAcquire)`; no `tryAcquire(timeout)`, no `try/finally`; reentrancy `if(thread==currentThread)return`; own level released first; `toAcquire=numberOfLevels()` minus reclaimable; release only at safe points via `tryGiveAwayExclusiveWorldAccess`. 
+- `handleCrash`/`terminate` `forceTermination` phasers but **not** `yieldingLevels`/`reacquireLevels`; `threadsRequestingExclusiveWorldAccess` not reset; `threadWithExclusiveWorldAccess`... `tryGiveAwayExclusiveWorldAccess` called by `delegateCrash`. 
+- `exclusive_world_access` injects `waitForExclusiveWorldAccess` into `getAllLevels/getLevel/overworld/getPackRepository/getCommandStorage/getCustomBossEvents/getFunctions`. 
+- **H-02a two-way cycle (SUSPECTED, not PROVEN):** A holds exclusive + waits for B; B `acquireUninterruptibly` blocked on permits; permits released only at safe points; if A doesn't reach a safe point while waiting for B, B can't proceed; B→A level permit; no global ordering. Code comment admits deadlock. 
+- **H-02b handleCrash not releasing (STATIC):** threads parked in `yieldingLevels.acquireUninterruptibly`/`reacquireLevels.acquireUninterruptibly` are **not** woken by `forceTermination(Phaser)`; `handleCrash` doesn't `release` semaphores or reset `threadsRequesting…`. 
+- **Location:** `WorldThreadingManager.waitForExclusiveWorldAccess` ~265, `releaseLevel`~209, `reacquireLevel`~216, `tryGiveAwayExclusiveWorldAccess`, `handleCrash`~364, `terminate`~197, `mixin/exclusive_world_access/MinecraftServerMixin`, `fixes/entity_reference`, `CrossDimensionLookup`, `ensureExclusiveScoreboardAccess`. 
+- **R-14** (in `RISK_REGISTER.md`) covers `acquireUninterruptibly` no wakeup. 
+
+### H-03 — `acquireSingleThreadedWorldAccess` injected into `getAllLevels/getLevel/overworld/…`; reentrancy/wrong-thread/crash  `SUSPECTED` / `DEADLOCK-POSSIBLE`
+- `exclusive_world_access.MinecraftServerMixin`. `getAllLevels` called in `WorldThreadingManager` ctor (not multithreaded; safe) and `handleCrash`. `getUUIDLevel` uses `interdimensionalEntityInfo`. `thread==currentThread` reentrant. `isMultiThreadedPhase` during crash UNVERIFIED. `getLevel` own-level check. 
+- **Interleaving (UNVERIFIED):** world thread `A` in `handleCrash` (synchronized) → `fillReportDetails`/`getAllLevels` → `acquireSingleThreadedWorldAccess` → `waitForExclusiveWorldAccess` while `forceTermination` already; `A` may already hold exclusive (reentrant returns) but `isMultiThreadedPhase` true. 
+- **Location:** `mixin/exclusive_world_access/MinecraftServerMixin`, `WorldThreadingManager.handleCrash`, `getAllLevels`. **Not PROVEN.** 
+
+### H-04 — `isSameThread`/`Level.thread`/`ServerChunkCache.mainThread` swapped vs server-main  `SUSPECTED` / `UNVERIFIED`
+- vanilla `BlockableEventLoop.isSameThread`; `MinecraftServer.getRunningThread()`=main (not swapped); `MainThreadExecutor.getRunningThread()`=`ServerChunkCache.mainThread`; **`thread_ownership` `@Mutable` + ownership swap reassigns `mainThread`/`Level.thread` to the world thread.** 
+- **Candidate interleaving:** world thread `A` on its own `ServerChunkCache`, `isSameThread()`=true → vanilla runs inline or `execute`s on `mainThreadProcessor` whose `mainThread`==A; awaited completion queued to a `mainThreadProcessor` whose `mainThread` is main or another world thread while main is at `tickBarrier`. **No proven call site.** 
+- **Location:** `mixin/thread_ownership/*`, `WorldThreadingManager.setOwnershipOfAllThreadOwnedObjects`, `ThreadHelper.swap*`, vanilla `BlockableEventLoop`, `ServerChunkCache.MainThreadExecutor`, `MinecraftServer`. 
+- **See "Item (d)" analysis (this session).** 
+
+### H-05 — vanilla chunk futures + `managedBlock` + `MainThreadExecutor` while world threads block; main at barrier  `SUSPECTED` / `UNVERIFIED` / `UNBOUNDED-WAIT`
+- vanilla `ServerChunkCache.getChunk(...,load=true)`→`getChunkFuture`→`ChunkMap`, `managedBlock`; completion on `mainThreadProcessor`/`mainThread`/`Util.backgroundExecutor`/`ChunkIO`; no `orTimeout`. Mod wraps `getChunk`/`getChunkFuture`, adds no blocking/cancellation. 
+- **Interleaving (UNVERIFIED):** world thread blocked in `managedBlock` for a future; completion `Runnable` queued on `mainThreadProcessor` needing `mainThread`==main while main parked at `tickBarrier`, or on a worker already blocked. 
+- **Location:** `mixin/core/ServerChunkCacheMixin`, `mixin/thread_ownership/ServerChunkCacheMixin`, `mixin/debug/ServerChunkCacheMixin`, `mixin/threading_compatibility/ServerChunkCacheMixin`, vanilla `ServerChunkCache`. 
+
+### H-06 — `terminate`/`handleCrash` while threads in `barrier`/exclusive; `/stop`,`/reload`,`/datapack`,crash,player-disconnect  `SUSPECTED` / `DEADLOCK-POSSIBLE`+`UNBOUNDED-WAIT`
+- `terminate()` `forceTermination` + `worldThreadingManager=null`, no drain/join; `worldthreader$onLevelAddedOrRemoved`, `replaceWorldThreadingManager`, `stopServer`. R-08, R-14. 
+- `PlayerListMixin`, `recoverFailedTeleports`, `failedTeleports`, `TeleportInbox`, `DimensionChangeHelper`. 
+- **Not PROVEN.** **4C** probes `/stop`,`/reload`,teleport storm. 
+
+### H-07 — Non-volatile shared flags visibility  `SUSPECTED` / `STATIC`(R-05); not hang-proven
+- `isMultiThreadedPhase`, `crashReport`, `ThreadOwnedObject`, `ThrownEnderpearl.hasServerPlayerAsOwner`, `MinecraftServerMixin.worldThreadingManager`, `Level.thread`, `mainThread`. Phaser/semaphore edges on tick path; non-phaser readers UNVERIFIED. `debug` now `volatile` (fixed). No mod lost-wakeup. 
+
+### H-08 — `ThreadLocal` not removed on exception; `@Share`  `SUSPECTED`
+- `NETHER_PORTAL_POSITION_INFO`, `WORLD_THREAD_MINECRAFT_SERVER_ACCESS`, `PLAYER_SWAP_4_LEVEL`; `remove` not `finally`; mixin-extras `@Share`. Not hang; world-thread state leak. 
+
+### H-09 — `WorldThreadSet` construction threads started during map mutation  `PROVEN`→**fixed** `232a8a6` (R-01)
+- Original `STATIC DEADLOCK-POSSIBLE` + data race. Fixed; test. `WorldThreadSet`. 
+
+### H-10 — `synchronized handleCrash` + `join(1000)` + `forceTermination`  `STATIC` / safe-ish
+- Only `synchronized` in mod; reentrant on same thread; `join(1000)` bounded; not hot path. **No new lock** added. 
+
+### H-11 — Executor starvation  `SUSPECTED` perf, not freeze-proven
+- World threads dedicated; mod doesn't block shared vanilla pools. 
+
+### H-12 — `Phaser` phase ABA / signal-before-wait  `STATIC` / SAFE
+- `phase=getPhase(); arrive(); awaitAdvance(phase)`; `awaitAdvance` rechecks; `forceTermination`; **arrival-count is H-01.** 
+
+### H-13 — vanilla `Future.join` no `orTimeout`  `UNVERIFIED` / `UNBOUNDED-WAIT`
+- Not mod-added. 
+
+### H-14 — Class-init cycles  `UNVERIFIED`
+- No cycle found; `Bootstrap`, `ModGameRules`, `initializeBeforeThreading`, `ThreadLocals.withInitial`. `syncDebugFlag` null-checks. 

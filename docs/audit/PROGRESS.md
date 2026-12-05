@@ -14,9 +14,10 @@ UNVERIFIED.
   `javap -p -c` on 26.2 `BlockableEventLoop`, `ServerChunkCache`, `MinecraftServer`.
 - **Step 2 (analysis): DONE (documented).** Step-2 a–j answers with evidence in `HANG_AUDIT.md`;
   classifications assigned; many items UNVERIFIED/SUSPECTED pending Step 3/5 repro.
-- **Step 3 (make hang logic testable): NOT STARTED.** No `common/thread` extraction yet; no
+- **Step 3 (make hang logic testable): NOT STARTED** (after 4C; only PROVEN/STATIC). No `common/thread` extraction yet; no
   deterministic interleaving tests yet.
-- **Step 4 (watchdog): NOT STARTED.** No `lastProgressNanos`, no daemon watchdog, no
+- **4A bookkeeping: DONE.** H-01..H-14 in `FINDINGS.md`; ranking above.
+- **Step 4B (watchdog): IN PROGRESS.** No `lastProgressNanos`, no daemon watchdog, no
   `crash-reports` writer, no simulated-stall test.
 - **Step 5 (fix confirmed hangs): NOT STARTED.** No hang PROVEN yet; candidates recorded in
   `HANG_AUDIT.md`. No `synchronized`/exclusive-access changes made this session.
@@ -28,6 +29,27 @@ UNVERIFIED.
   in `RISK_REGISTER.md` still stale (flagged).
 - **Step 8 (hardening + CI): NOT STARTED.** No stress test, no `jcstress`/`spotbugsMain`
   reporting-only CI, `CHANGELOG.md` not updated for fixes.
+
+## Ranking (4A) — likelihood-of-freeze × confidence; none PROVEN yet
+
+1. **H-01** barrier/phaser release not in `finally`; `swapOnMultithreadTickStart/End` outside try; `tickBarrier()` not wrapped; `releaseLevel`/`reacquireLevel` not `finally` → total freeze. STATIC.
+2. **H-02a** two-way `waitForExclusiveWorldAccess` cycle; no global ordering; release only at safe points; holder may not reach safe point. STATIC/SUSPECTED.
+3. **H-02b** `handleCrash`/`terminate` don't release `yieldingLevels`/`reacquireLevels`, don't reset `threadsRequestingExclusiveWorldAccess`, `forceTermination` only `Phaser`; parked threads can't wake. STATIC + R-14.
+4. H-06 `terminate`/`handleCrash` while in `barrier`/exclusive; `worldThreadingManager=null`; `/stop`,`/reload`,crash,player-disconnect. SUSPECTED + R-08/R-14.
+5. H-03 `exclusive_world_access` injects `waitForExclusiveWorldAccess` into `getAllLevels/getLevel/…`, reentrant/crash UNVERIFIED. SUSPECTED.
+6. H-04 `isSameThread` vs swapped `mainThread`/`Level.thread`. UNVERIFIED. (see Item-d analysis)
+7. H-05 vanilla `managedBlock`+chunk futures+`MainThreadExecutor`. UNVERIFIED. (H-04⇆H-05)
+8. H-07 non-volatile visibility R-05. SUSPECTED.
+9. H-08 ThreadLocal cleanup. SUSPECTED.
+10. H-02 unbounded waits generally / R-14. UNBOUNDED-WAIT.
+11. H-13, H-14. UNVERIFIED.
+12. H-10, H-12, H-11, H-09(fixed), SAFE-ish.
+
+**Confirmed prompt top-three:** H-01, two-way exclusive-access cycle (H-02a), handleCrash not releasing `yieldingLevels`/`reacquireLevels` (H-02b). 
+
+## Order (revised per 4A→4C→3→5)
+
+4A bookkeeping → 4B watchdog → 4C hang-probe fault injection → Step 3 extract (only PROVEN/STATIC) → Step 5 fix. 
 
 ## Five confirmed defects (baseline, verified)
 
@@ -43,6 +65,6 @@ debug `bc5647d`. `docs/audit/FINDINGS.md`.
 
 ## Next
 
-Step 3 + Step 4 (extract barrier/phase/exclusive-access into `common/thread` pure classes; add
+4C hang-probe + Step 3 extract barrier/phase/exclusive-access into `common/thread` pure classes; add
 watchdog), then Step 5 for STATIC/PROVEN hang candidates, then Step 6 `STATIC_ANALYSIS.md`, then
 Step 7, then Step 8. No stop-and-ask trigger hit in Step 0–2.
