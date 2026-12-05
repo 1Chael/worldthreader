@@ -86,8 +86,8 @@ run_case() {
 
     local result exitcode="n/a" crash="no-crash-report"
 
-    if [ "$phase" = "none" ]; then
-        # CONTROL-A: no injection; issue clean stop. CLEAN_EXIT iff process exits.
+    if [ "$phase" = "none" ] || [[ "$case" == external-exclusive* ]]; then
+        # CONTROL-A + external-exclusive: injection props set, but issue clean stop after ready: injection props may be set; issue clean stop. CLEAN_EXIT iff process exits.
         [ -n "$spid" ] && kill -TERM "$spid" 2>/dev/null || true
         kill -TERM -"$gpid" 2>/dev/null || true
         kill -TERM "$gpid" 2>/dev/null || true
@@ -123,6 +123,9 @@ run_case() {
 echo "controls + matrix; timeout=${TIMEOUT}s port=$PORT"
 run_case CONTROL-A none CLEAN_EXIT
 run_case CONTROL-B inject-hang HANG
+run_case external-exclusive external-exclusive CLEAN_EXIT
+run_case external-exclusivegetFunctions external-exclusivegetFunctions CLEAN_EXIT
+run_case external-exclusiveoverworld external-exclusiveoverworld CLEAN_EXIT
 for phase in before-first-barrier before-within-tick between-within-tick-barriers in-swap-start in-swap-end in-exclusive-access in-release-level in-reacquire-level; do
     run_case "$phase" "$phase" UNKNOWN
 done
