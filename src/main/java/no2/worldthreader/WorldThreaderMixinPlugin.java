@@ -32,6 +32,7 @@ public class WorldThreaderMixinPlugin implements IMixinConfigPlugin {
 
     private final Set<String> disabledMixinGroups = new LinkedHashSet<>();
     private final List<String> appliedMixins = new ArrayList<>();
+    private final List<String> skippedMixins = new ArrayList<>();
     private final List<String> unknownDisabledGroups = new ArrayList<>();
     private String mixinPackage = "";
 
@@ -77,6 +78,7 @@ public class WorldThreaderMixinPlugin implements IMixinConfigPlugin {
         String group = mixinGroup(mixinClassName);
         if (this.disabledMixinGroups.contains(group)) {
             LOGGER.info("Worldthreader: disabling mixin group {} for {} (worldthreader-compat)", group, targetClassName);
+            this.skippedMixins.add(mixinClassName);
             return false;
         }
         return true;
@@ -107,9 +109,11 @@ public class WorldThreaderMixinPlugin implements IMixinConfigPlugin {
     }
 
     public List<String> appliedMixins() { return this.appliedMixins; }
+    public List<String> skippedMixins() { return this.skippedMixins; }
     public List<String> mixinApplyErrors() { return mixinApplyErrors; }
     public List<String> unknownDisabledGroups() { return this.unknownDisabledGroups; }
     public Set<String> disabledMixinGroups() { return this.disabledMixinGroups; }
+    public Set<String> knownMixins() { return knownGroups(); }
 
     private String mixinGroup(String mixinClassName) {
         if (!this.mixinPackage.isEmpty() && mixinClassName.startsWith(this.mixinPackage + ".")) {

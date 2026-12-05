@@ -76,7 +76,26 @@ public final class StartupCompatReport {
 
             // Mixin apply state
             WorldThreaderMixinPlugin plugin = worldthreaderPlugin();
-            sb.append("worldthreaderMixinsApplied=").append(plugin == null ? 0 : plugin.appliedMixins().size()).append('\n');
+            int applied = plugin == null ? 0 : plugin.appliedMixins().size();
+            int skipped = plugin == null ? 0 : plugin.skippedMixins().size();
+            int failed = plugin == null ? 0 : plugin.mixinApplyErrors().size();
+            List<String> missing = new ArrayList<>();
+            if (plugin != null) {
+                for (String declared : plugin.knownMixins()) {
+                    if (declared.startsWith("no2.worldthreader.mixin.")) {
+                        String mixinClassName = declared;
+                        if (!plugin.appliedMixins().contains(mixinClassName)
+                                && !plugin.skippedMixins().contains(mixinClassName)) {
+                            missing.add(mixinClassName);
+                        }
+                    }
+                }
+            }
+            sb.append("worldthreaderMixinsDeclared=").append(plugin == null ? 0 : plugin.knownMixins().size() / 2).append('\n');
+            sb.append("worldthreaderMixinsApplied=").append(applied).append('\n');
+            sb.append("worldthreaderMixinsSkipped=").append(skipped).append('\n');
+            sb.append("worldthreaderMixinsFailed=").append(failed).append('\n');
+            sb.append("worldthreaderMixinsNotYetLoadedOrMissing=").append(missing).append('\n');
             sb.append("worldthreaderMixinApplyErrors=").append(plugin == null ? List.of() : plugin.mixinApplyErrors()).append('\n');
             sb.append("disabledMixinGroups=").append(plugin == null ? List.of() : plugin.disabledMixinGroups()).append('\n');
             sb.append("unknownDisabledMixinGroups=").append(plugin == null ? List.of() : plugin.unknownDisabledGroups()).append('\n');
