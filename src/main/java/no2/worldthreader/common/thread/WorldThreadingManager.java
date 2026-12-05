@@ -146,7 +146,22 @@ public class WorldThreadingManager {
 						String.valueOf(this.threadWithExclusiveWorldAccess.get()),
 						this.threadsRequestingExclusiveWorldAccess.get(),
 						this.yieldingLevels.availablePermits(),
-						this.reacquireLevels.availablePermits()));
+						this.reacquireLevels.availablePermits(),
+						holderNotParticipant(),
+						formatAcquisitionStack()));
+	}
+
+	private boolean holderNotParticipant() {
+		Thread holder = this.threadWithExclusiveWorldAccess.get();
+		return holder != null && !isParticipant(holder);
+	}
+
+	private String formatAcquisitionStack() {
+		StackTraceElement[] stack = this.exclusiveAcquisitionStack;
+		if (stack == null || stack.length == 0) return null;
+		StringBuilder sb = new StringBuilder(512);
+		for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+		return sb.toString();
 	}
 
 	private static StallWatchdog.BarrierState phaserSnapshot(String name, Phaser phaser) {

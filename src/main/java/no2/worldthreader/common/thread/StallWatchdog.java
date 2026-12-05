@@ -21,7 +21,11 @@ public final class StallWatchdog implements Runnable {
                                int unarrivedParties, boolean terminated) {}
 
     public record ExclusiveState(String holder, int threadsRequesting, int yieldingPermits,
-                                 int reacquirePermits) {}
+                                 int reacquirePermits, boolean holderNotParticipant, String acquisitionStack) {
+        public ExclusiveState(String holder, int threadsRequesting, int yieldingPermits, int reacquirePermits) {
+            this(holder, threadsRequesting, yieldingPermits, reacquirePermits, false, null);
+        }
+    }
 
     public record Snapshot(List<WorldThreadProgress> threads, BarrierState tickBarrier,
                            BarrierState withinTickBarrier, ExclusiveState exclusive) {}
@@ -143,6 +147,12 @@ public final class StallWatchdog implements Runnable {
             sb.append("  threadsRequestingExclusiveWorldAccess=").append(ex.threadsRequesting()).append('\n');
             sb.append("  yieldingLevels.availablePermits=").append(ex.yieldingPermits()).append('\n');
             sb.append("  reacquireLevels.availablePermits=").append(ex.reacquirePermits()).append('\n');
+            if (ex.holderNotParticipant()) {
+                sb.append("  ! exclusive-access holder is not a participant and is not inside a Worldthreader call -> leaked lease\n");
+            }
+            if (ex.acquisitionStack() != null && !ex.acquisitionStack().isEmpty()) {
+                sb.append("  acquisition stack:\n").append(ex.acquisitionStack()).append('\n');
+            }
         }
         sb.append("-- per-thread state --\n");
         for (WorldThreadProgress p : snapshot.threads()) {
