@@ -62,7 +62,7 @@ public abstract class ScoreMixin implements AtomicArithmeticScore {
      * @ModifyReturnValue (not @Overwrite) so other mods' injectors on pack() can cooperate.
      */
     @ModifyReturnValue(method = "pack", at = @At("RETURN"))
-    public Score.Packed pack(Score.Packed original) {
+    public Score.Packed worldthreader$pack(Score.Packed original) {
         return new Score.Packed(
                 this.atomicValue.get(),
                 this.atomicLocked.get(),

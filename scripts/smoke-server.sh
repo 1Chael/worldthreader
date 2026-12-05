@@ -7,6 +7,27 @@
 set -uo pipefail
 
 PORT="${1:-25566}"
+
+# Pick a free port if the requested one is busy (e.g. a leftover server from a prior run).
+port_free() { python3 - "$1" <<'PY'
+import socket,sys
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+try:
+    s.bind(("127.0.0.1", int(sys.argv[1]))); s.close(); print("ok")
+except OSError:
+    sys.exit(1)
+PY
+}
+
+if ! port_free "$PORT"; then
+    for _candidate in $(seq 25566 25660); do
+        if port_free "$_candidate"; then PORT="$_candidate"; break; fi
+    done
+fi
+
+# Kill leftovers from earlier probe runs (no -f; match process name only).
+pkill KnotServer 2>/dev/null || true
+fuser -k "${PORT}/tcp" 2>/dev/null || true
 LOG="${2:-build/smoke-server.log}"
 
 mkdir -p run
