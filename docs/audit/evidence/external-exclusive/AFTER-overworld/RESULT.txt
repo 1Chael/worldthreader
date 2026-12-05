@@ -1,0 +1,7 @@
+case=external-exclusiveoverworld
+phase=external-exclusiveoverworld
+predicted=CLEAN_EXIT
+actual=CLEAN_EXIT
+ready=1
+exitcode=1
+crash=no-crash-report

@@ -1,0 +1,7 @@
+case=external-exclusive
+phase=external-exclusive
+predicted=HANG
+actual=HANG
+ready=1
+exitcode=n/a
+crash=no-crash-report+watchdog

@@ -1,0 +1,1 @@
+raw evidence: BEFORE 6755328 (3x HANG ready=1 fired stall) + AFTER HEAD (getAllLevels/getFunctions/overworld 5x CLEAN_EXIT ready=1 fired returned FixA no-stall). See /tmp source; copied samples below.
