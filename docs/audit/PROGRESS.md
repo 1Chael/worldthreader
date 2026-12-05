@@ -65,3 +65,10 @@ debug `bc5647d`. `docs/audit/FINDINGS.md`.
 ## Next
 
 Re-run `scripts/hang-probe.sh` with validated CONTROL-A; produce predicted-vs-actual table; promote PROVEN; then Step 3 (only PROVEN/STATIC); Step 5; Step 6 `STATIC_ANALYSIS.md`; Step 7; Step 8. No stop-and-ask trigger hit.
+
+## Reduce mod conflicts task (Claude plan) — in progress
+
+- Step 1 `MIXIN_CONFLICT_SURFACE.md` DONE (`fa95e3c`): 71 mixins scanned; target/injection/priority/require + risk. 26.2 jar. 
+- Step 2 started: `ScoreMixin.pack` `@Overwrite`→`@ModifyReturnValue` (`1cd2232`), R-04 test 22/0/0 + smoke. 
+- `@Redirect`→`@WrapOperation`, `@Overwrite`→`@WrapMethod`, `require=0`, `worldthreader-compat.json`/`IMixinConfigPlugin`, `active=false` no-mutation test, `worldthreader$`, startup risky-mod report, `worldthreader-stall`, `Lithium+optimizer` smoke, compatibility matrix — NOT completed. `worldthreader-compat.json` not created. `watchdog` not wired to risky-mod list. `active=false` not fully verified. 
+- Pause hang-probe. 
