@@ -95,12 +95,13 @@ run_case() {
 
     local result exitcode="n/a" crash="no-crash-report"
 
-    if [ "$phase" = "none" ] || [[ "$case" == external-exclusive* ]]; then
+    if [ "$phase" = "none" ] || [[ "$case" == external-exclusive* ]] || [ "$expect_fired" = "0" ]; then
         # CONTROL-A + external-exclusive: injection props set, but issue clean stop after ready: injection props may be set; issue clean stop. CLEAN_EXIT iff process exits.
         # CLEAN stop: kill ONLY the server process (graceful); do NOT kill gradle ourselves -> avoids 143=KILLED_BY_PROBE
         [ -n "$spid" ] && kill -TERM "$spid" 2>/dev/null || true
         local w=0
         while kill -0 "$gpid" 2>/dev/null; do sleep 1; w=$((w+1)); [ "$w" -ge "$TIMEOUT" ] && break; done
+        if kill -0 "$gpid" 2>/dev/null; then [ -n "$spid" ] && kill -TERM "$spid" 2>/dev/null || true; sleep 3; fi
         if kill -0 "$gpid" 2>/dev/null; then result="HANG"; else wait "$gpid"; exitcode=$?; result="CLEAN_EXIT"; fi
         # contract: 143/137 caused by our own kill = KILLED_BY_PROBE, never CLEAN_EXIT
         [ "${exitcode:-0}" = "143" ] || [ "${exitcode:-0}" = "137" ] && result="KILLED_BY_PROBE"
