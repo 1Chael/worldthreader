@@ -55,6 +55,9 @@ public class WorldThreadingManager {
 	//This variable is only modified by the owner of the permit from the semaphore (using the semaphore like a mutex)
 	private final AtomicReference<Thread> threadWithExclusiveWorldAccess = new AtomicReference<>(null);
 
+	// Fix B: set on terminate()/handleCrash(); parked threads must wake and exit. No bounded reclaim.
+	private volatile boolean exclusiveAccessPoisoned = false;
+
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
 
@@ -258,6 +261,18 @@ public class WorldThreadingManager {
 	public void terminate() {
 		this.tickBarrier.forceTermination();
 		this.withinTickBarrier.forceTermination();
+		this.releaseOrPoisonExclusiveAccess(); // Fix B
+	}
+
+	/** Fix B (not hot path): wake anything parked on exclusive access so nothing stays stranded on crash/terminate. */
+	private void releaseOrPoisonExclusiveAccess() {
+		this.exclusiveAccessPoisoned = true;
+		this.threadsRequestingExclusiveWorldAccess.set(0);
+		this.threadWithExclusiveWorldAccess.set(null);
+		this.resetOwnershipOfAllThreadOwnedObjects();
+		int wake = Math.max(1, this.numberOfLevels());
+		this.yieldingLevels.release(wake);
+		this.reacquireLevels.release(wake);
 	}
 
 	public void threadingSafePoint() {
@@ -270,6 +285,7 @@ public class WorldThreadingManager {
 
 	public void releaseLevel() {
 		FaultInjection.maybeThrow("in-release-level", Thread.currentThread().getName());
+		if (this.exclusiveAccessPoisoned) { return; } // Fix B
 		if (!this.isWorldThread(Thread.currentThread())) {
 			throw new IllegalCallerException("Only level threads can release their level for other threads!");
 		}
@@ -278,6 +294,7 @@ public class WorldThreadingManager {
 
 	private void reacquireLevel() {
 		FaultInjection.maybeThrow("in-reacquire-level", Thread.currentThread().getName());
+		if (this.exclusiveAccessPoisoned) { return; } // Fix B
 		if (!this.isWorldThread(Thread.currentThread())) {
 			throw new IllegalCallerException("Only level threads can release reacquire their level after yielding!");
 		}
@@ -289,6 +306,7 @@ public class WorldThreadingManager {
 			//If tryAcquire didn't work, it is guaranteed that we can reacquire below, since some other thread must have taken exclusive access
 		}
 		this.reacquireLevels.acquireUninterruptibly();
+		if (this.exclusiveAccessPoisoned) { return; } // Fix B
 	}
 
 	/**
@@ -330,6 +348,7 @@ public class WorldThreadingManager {
 	 */
     public void waitForExclusiveWorldAccess(boolean noDebug) {
 		FaultInjection.maybeThrow("in-exclusive-access", Thread.currentThread().getName());
+		if (this.exclusiveAccessPoisoned) { return; } // Fix B
 		Thread currentThread = Thread.currentThread();
 		Thread thread = this.threadWithExclusiveWorldAccess.get();
 
@@ -400,6 +419,7 @@ public class WorldThreadingManager {
     }
 
     public void tryGiveAwayExclusiveWorldAccess() {
+		if (this.exclusiveAccessPoisoned) { return; } // Fix B
 		Thread thread = this.threadWithExclusiveWorldAccess.get();
 		if (thread != null && thread == Thread.currentThread()) {
 			this.resetOwnershipOfAllThreadOwnedObjects();
@@ -433,6 +453,7 @@ public class WorldThreadingManager {
 			this.crashReport = crashReport;
 			this.tickBarrier.forceTermination(); //Destroy the tick barrier to prevent all threads from entering a new tick and to wake up the main thread.
             //The main thread will call throwCrashReportIfPresent()
+			this.releaseOrPoisonExclusiveAccess(); // Fix B
 		} else {
 			this.crashReport.addCategory("Crashing while already crashing").setDetail("Crash Report", crashReport);
 		}

@@ -1,0 +1,163 @@
+package no2.worldthreader.common.thread;
+
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+
+/**
+ * Exclusive-access protocol, extracted without Minecraft types. The manager supplies participant
+ * identity, level count, and ownership; this class owns the semaphore/lease state. No new locks.
+ */
+public final class ExclusiveAccess {
+
+    public interface Ownership {
+        void setOwner(Thread owner);
+        void resetOwnership();
+    }
+
+    private final IntSupplier numberOfLevels;
+    private final Predicate<Thread> isWorldThread;
+    private final Predicate<Thread> participant;
+    private final Ownership ownership;
+
+    private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
+    private final Semaphore yieldingLevels = new Semaphore(0);
+    private final Semaphore reacquireLevels = new Semaphore(0);
+    private volatile boolean poisoned = false; // Fix B
+    private final AtomicReference<Thread> threadWithExclusiveWorldAccess = new AtomicReference<>(null);
+
+    public ExclusiveAccess(IntSupplier numberOfLevels, Predicate<Thread> isWorldThread,
+                           Predicate<Thread> participant, Ownership ownership) {
+        this.numberOfLevels = numberOfLevels;
+        this.isWorldThread = isWorldThread;
+        this.participant = participant;
+        this.ownership = ownership;
+    }
+
+    public boolean isParticipant(Thread thread) {
+        return this.participant.test(thread);
+    }
+
+    public boolean isWorldThread(Thread thread) {
+        return this.isWorldThread.test(thread);
+    }
+
+    public Thread exclusiveHolder() {
+        return this.threadWithExclusiveWorldAccess.get();
+    }
+
+    public boolean isExclusiveHeld() {
+        return exclusiveHolder() != null;
+    }
+
+    public boolean hasUnreleasedExclusiveRequests() {
+        return this.threadsRequestingExclusiveWorldAccess.get() != 0;
+    }
+
+    public int threadsRequestingExclusiveWorldAccess() {
+        return this.threadsRequestingExclusiveWorldAccess.get();
+    }
+
+    public int yieldingPermits() {
+        return this.yieldingLevels.availablePermits();
+    }
+
+    public int reacquirePermits() {
+        return this.reacquireLevels.availablePermits();
+    }
+
+    public int numberOfLevels() {
+        return this.numberOfLevels.getAsInt();
+    }
+
+    public void releaseLevel() {
+        FaultInjection.maybeThrow("in-release-level", Thread.currentThread().getName());
+        if (this.poisoned) { return; }
+        if (!isWorldThread(Thread.currentThread())) {
+            throw new IllegalCallerException("Only level threads can release their level for other threads!");
+        }
+        this.yieldingLevels.release();
+    }
+
+    public void reacquireLevel() {
+        FaultInjection.maybeThrow("in-reacquire-level", Thread.currentThread().getName());
+        if (this.poisoned) { return; }
+        if (!isWorldThread(Thread.currentThread())) {
+            throw new IllegalCallerException("Only level threads can release reacquire their level after yielding!");
+        }
+        if (this.threadsRequestingExclusiveWorldAccess.get() == 0) {
+            boolean b = this.yieldingLevels.tryAcquire();
+            if (b) {
+                return;
+            }
+        }
+        this.reacquireLevels.acquireUninterruptibly();
+        if (this.poisoned) { return; } // wake-then-check on poison
+    }
+
+    public void waitForExclusiveWorldAccess(boolean noDebug) {
+        FaultInjection.maybeThrow("in-exclusive-access", Thread.currentThread().getName());
+        if (this.poisoned) { return; }
+        Thread currentThread = Thread.currentThread();
+        Thread thread = this.threadWithExclusiveWorldAccess.get();
+
+        if (thread == currentThread) {
+            return;
+        }
+
+        this.threadsRequestingExclusiveWorldAccess.getAndIncrement();
+        if (isWorldThread(currentThread)) {
+            this.yieldingLevels.release();
+        }
+
+        int toAcquire = numberOfLevels();
+        int availableReacquirePermits = this.reacquireLevels.availablePermits();
+        if (availableReacquirePermits > 0 && this.reacquireLevels.tryAcquire(availableReacquirePermits)) {
+            toAcquire -= availableReacquirePermits;
+        }
+
+        if (toAcquire > 0) {
+            this.yieldingLevels.acquireUninterruptibly(toAcquire);
+        }
+        if (this.poisoned) { return; }
+
+        this.threadWithExclusiveWorldAccess.set(currentThread);
+        this.ownership.setOwner(currentThread);
+    }
+
+    public void tryGiveAwayExclusiveWorldAccess() {
+        if (this.poisoned) { return; }
+        Thread thread = this.threadWithExclusiveWorldAccess.get();
+        if (thread != null && thread == Thread.currentThread()) {
+            this.ownership.resetOwnership();
+            int threadsRequestingExclusiveAccess = this.threadsRequestingExclusiveWorldAccess.decrementAndGet();
+            this.threadWithExclusiveWorldAccess.set(null);
+            int levelsToRelease = numberOfLevels();
+
+            if (threadsRequestingExclusiveAccess == 0) {
+                if (isWorldThread(thread)) {
+                    levelsToRelease--;
+                }
+                this.reacquireLevels.release(levelsToRelease);
+            } else {
+                this.yieldingLevels.release(levelsToRelease);
+                if (isWorldThread(thread)) {
+                    reacquireLevel();
+                }
+            }
+        }
+    }
+
+    /** Fix B (not hot path): poison + release so parked threads wake and exit; reset request count. No bounded reclaim. */
+    public void terminate() {
+        this.poisoned = true;
+        this.threadsRequestingExclusiveWorldAccess.set(0);
+        this.threadWithExclusiveWorldAccess.set(null);
+        this.ownership.resetOwnership();
+        int wake = Math.max(1, numberOfLevels());
+        this.yieldingLevels.release(wake);
+        this.reacquireLevels.release(wake);
+    }
+}
