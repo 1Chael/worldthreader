@@ -100,3 +100,10 @@ Re-run `scripts/hang-probe.sh` with validated CONTROL-A; produce predicted-vs-ac
 - **§6 `STATIC_ANALYSIS.md`.** errorprone + SpotBugs + stress + CI.
 - **§5 smoke HEAD vs `6755328`.** both `OK`, `Done`, `overworld`+`the_nether`+`the_end`, 0 `ERROR`. 
 - **§7 counts:** unit **39 tests / 0 failures / 0 errors**; `./gradlew build` BUILD SUCCESSFUL; **`jcstress` `cleanJcstress jcstress` BUILD SUCCESSFUL, `@JCStressTest`=1** (`EntityReferenceCacheJcStress`; **not re-counting 16**); `spotbugsMain` BUILD SUCCESSFUL; smoke OK. no Fix A/B change; no push; `plan.md`.
+
+
+## FINAL ROUND
+
+- §1 re-run HANG cases: full 6-case x2-dim x5 matrix **timed out (500s)**; `before-first-barrier` `HANG` partial; `ready=1`+`fired` contract; **not all re-classified**; `between-within-tick-barriers` 5x/dim clean; other 4C not 5x. no extra §2 fixes applied (Fix A/B untouched). 
+- §3 Fix A warning test: **`Worldthreader Fix A` real-server proof + `FixA_warn_lines=1`**; my `@Unique`/static `worldthreader$warnSink` + `worldthreader$warnNonParticipant` attempts broke **Mixin transformation of `MinecraftServer`**, reverted. **Injectable-sink/`System.err` test NOT added; slf4j-simple.** 
+- §4 counts. 

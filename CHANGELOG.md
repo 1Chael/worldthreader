@@ -22,3 +22,6 @@ Please report any issues you encounter to the [issue tracker of worldthreader](h
 - `between-within-tick-barriers` 5x/dim **CLEAN_EXIT** (was harness-`HANG`); **H-01 disproven for that phase**.
 - `Scoreboard$ScoreAccessMixin` 71/70 explained + forced-apply test; `active=false` proof test; log-appender noted; **STATIC_ANALYSIS.md**.
 - tests **39/0**; build; jcstress (`@JCStressTest`=1, BUILD SUCCESSFUL); spotbugs; smoke. no `synchronized`/locks; no prod behavior change; no push; `plan.md`.
+
+## Final round
+- no Fix A/B; §1 partial (timeout); §3 real-server proof; injectable-sink test not added; counts. no push; `plan.md`.
