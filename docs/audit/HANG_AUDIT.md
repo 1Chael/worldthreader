@@ -214,3 +214,22 @@ executed; vanilla `MinecraftServer.execute` call sites not exhaustively traced; 
 →`getAllLevels`; `ServerChunkCache.mainThread` mutation ↔ `MainThreadExecutor` interaction; 
 `orTimeout`; `reload`/`stop` mid-tick; `ThreadLocal` cleanup on throw; class-init; `ChunkMap`
 internals; `Unsafe`-free. **No 26.2-jar contradiction** found.
+
+
+## Fix A tradeoff (decision (b)) — non-participant vanilla non-exclusive reads
+
+A **participant** = world thread OR main server thread. Only participants can take exclusive world
+access; a thread that can never reach a release point (safe point / barrier) must not, because
+acquiring would leak a lease and strand everyone (**PROVEN H-02** real `rop_privilege` hang).
+
+Fix A scope is **only the six injected getters** `getAllLevels`, `overworld`, `getPackRepository`,
+`getCommandStorage`, `getCustomBossEvents`, `getFunctions` (`getLevel` already non-world-safe).
+**Scoreboard `ensureExclusiveScoreboardAccess` / `PlayerTeamMixin.worldthreader$crashIfNoExclusiveScoreboardAccess`
+remain exclusive + UNCHANGED**; diagnostics only (no hang->exception, no rewrite).
+
+**Tradeoff (documented):** non-participant callers now get vanilla **non-exclusive reads while
+world threads tick**. Intended: such a thread can never reach a release point, so holding exclusive
+is always a hang. Consequence: those callers can observe **mid-tick state**. If a real mod needs
+exclusivity for correctness, the one-time `Worldthreader Fix A` warning (caller + stack) will show
+it; **nothing is auto-disabled**. Fix B `terminate`/`handleCrash` poison/release so crash cleanup
+can't strand parked threads.
