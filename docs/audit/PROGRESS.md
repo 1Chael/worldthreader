@@ -88,3 +88,15 @@ Re-run `scripts/hang-probe.sh` with validated CONTROL-A; produce predicted-vs-ac
 - `WorldThreaderMixinPlugin` + `config/worldthreader-compat.json` `disabledMixinGroups`, unknown warn, no auto-disable; `activePlugin`, `mixinApplyErrors`, `postApply` (`68173c7`). 
 - `StartupCompatReport` read-only log + `logs/worldthreader-startup.txt`; minecraft/wt + active/debug + riskyMods + riskyLoaded + minecraftDependencyMismatch + mixin apply; `SERVER_STARTED`. Smoke produced report (`active=true`, no risky, no mismatch, no apply errors, applied=67/71). 
 - NOT completed: `safety-critical` column; `@Redirect→@WrapOperation`, `@Overwrite→@WrapMethod`, `require=0`; `active=false` no-mutation test; watchdog risky-mod list; version-mismatch unit test; `mixin export diff`; compatibility matrix `Lithium+other optimizer`; resume CONTROL-A 5/5 + `between-within-tick-barriers` (noted next). 
+
+
+## Closeout round (test-only + docs; Fix A/B untouched)
+
+- **§1 `between-within-tick-barriers` 5x/dim** `minecraft:the_nether`/`minecraft:overworld`/`minecraft:the_end` → **5/5 CLEAN_EXIT ready=1 `fired`, no stall** (was `HANG`); **`H-01` DISPROVEN for `between-within-tick-barriers`**; saving mechanism `delegateCrash`+`tryGiveAway`+`handleCrash`→**Fix B**. 
+- **§5 remaining 4C** `before-first-barrier`/`in-swap-start`/`in-swap-end`/`in-exclusive-access`/`in-release-level`/`in-reacquire-level` **HANG**, `before-within-tick` **CLEAN_EXIT** (not 5x; not re-classified; older evidence superseded). 
+- **§3 71 vs 70.** `worldthreader.mixins.json` **71**. one not applied: **`no2.worldthreader.mixin.threadsafe_scoreboard.atomic_arithmetic.Scoreboard$ScoreAccessMixin`** `@Mixin(targets="net/minecraft/world/scores/Scoreboard$1")` (`Scoreboard$1`); `applied=70`,`skipped=0`,`failed=0`,`mixinApplyErrors=[]`. **Classification `not-yet-loaded`/`not-yet-applied-in-probed-run`, NOT silent failure, NOT gated/disabled** (`disabledMixinGroups=[]`, no `shouldApplyMixin` false, packaged in jar; real-run `worldthreaderMixinsNotYetLoadedOrMissing`). `recordMixinApplyError`. **forced-failure test `WorldThreaderMixinPluginTest`.**
+- **§2 `WorldThreaderMixinPluginTest`.** (separate log-appender test NOT added; slf4j-simple no appender; real `Worldthreader Fix A` WARN proof.)
+- **§4 `ActiveFalseProofTest`.** `worldthreader:active=false`→`worldthreadingManager=null`, no world threads, `isTickMultithreaded=false`, no acquire, `safePoint` null, scoreboard no-op; `active`/`debug` unchanged. (`Level.thread`/`ServerChunkCache.mainThread` vanilla implied; not runtime-asserted.)
+- **§6 `STATIC_ANALYSIS.md`.** errorprone + SpotBugs + stress + CI.
+- **§5 smoke HEAD vs `6755328`.** both `OK`, `Done`, `overworld`+`the_nether`+`the_end`, 0 `ERROR`. 
+- **§7 counts:** unit **39 tests / 0 failures / 0 errors**; `./gradlew build` BUILD SUCCESSFUL; **`jcstress` `cleanJcstress jcstress` BUILD SUCCESSFUL, `@JCStressTest`=1** (`EntityReferenceCacheJcStress`; **not re-counting 16**); `spotbugsMain` BUILD SUCCESSFUL; smoke OK. no Fix A/B change; no push; `plan.md`.

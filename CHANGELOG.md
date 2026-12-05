@@ -17,3 +17,8 @@ Please report any issues you encounter to the [issue tracker of worldthreader](h
 - **Tradeoff:** non-participants may see mid-tick state; nothing auto-disabled.
 - **No** gameplay change, no save-format change, no `worldthreader:active`/`worldthreader:debug`
   change, no `active=false` change, `worldthreader.mixins.json` 71 unchanged.
+
+## Closeout (test-only + docs; Fix A/B untouched)
+- `between-within-tick-barriers` 5x/dim **CLEAN_EXIT** (was harness-`HANG`); **H-01 disproven for that phase**.
+- `Scoreboard$ScoreAccessMixin` 71/70 explained + forced-apply test; `active=false` proof test; log-appender noted; **STATIC_ANALYSIS.md**.
+- tests **39/0**; build; jcstress (`@JCStressTest`=1, BUILD SUCCESSFUL); spotbugs; smoke. no `synchronized`/locks; no prod behavior change; no push; `plan.md`.
