@@ -14,12 +14,15 @@ UNVERIFIED.
   `javap -p -c` on 26.2 `BlockableEventLoop`, `ServerChunkCache`, `MinecraftServer`.
 - **Step 2 (analysis): DONE (documented).** Step-2 a–j answers with evidence in `HANG_AUDIT.md`;
   classifications assigned; many items UNVERIFIED/SUSPECTED pending Step 3/5 repro.
-- **Step 3 (make hang logic testable): NOT STARTED** (after 4C; only PROVEN/STATIC). No `common/thread` extraction yet; no
+- **Step 3 (make hang logic testable): NOT STARTED** (only after 4C proof; only PROVEN/STATIC). No `common/thread` extraction yet; no
   deterministic interleaving tests yet.
 - **4A bookkeeping: DONE.** H-01..H-14 in `FINDINGS.md`; ranking above.
-- **Step 4B (watchdog): NOT STARTED.** No `lastProgressNanos`, no daemon watchdog, no
+- **4B watchdog: DONE.** `WorldThreadProgress` + `StallWatchdog` (`c747796`); report-only; `StallWatchdogTest`; smoke silent; no benchmark; overhead UNVERIFIED (no allocation; volatile writes; multiple `touch`/tick). No `lastProgressNanos`, no daemon watchdog, no
   `crash-reports` writer, no simulated-stall test.
-- **Step 5 (fix confirmed hangs): NOT STARTED.** No hang PROVEN yet; candidates recorded in
+- **4C hang-probe: INFRA ADDED, NOT RUN.** `FaultInjection` + `scripts/hang-probe.sh` (`acf147f`); no evidence table; no PROVEN hang.
+- **Item (d) isSameThread: ANALYZED, not PROVEN.** `docs/audit/IS_SAME_THREAD_AUDIT.md`.
+- **Step 3: NOT STARTED.**
+- **Step 5 (fix confirmed hangs): NOT STARTED.** no PROVEN hang; no `synchronized`/lock/exclusive changes. No hang PROVEN yet; candidates recorded in
   `HANG_AUDIT.md`. No `synchronized`/exclusive-access changes made this session.
 - **Step 6 (static-analysis triage): NOT STARTED (partially wired).** ErrorProne + SpotBugs added
   non-blocking; `spotbugsMain` runs in `build` (exit code 1, `ignoreFailures`); **no
@@ -49,7 +52,7 @@ UNVERIFIED.
 
 ## Order (revised per 4A→4C→3→5)
 
-4A bookkeeping → 4B watchdog → 4C hang-probe fault injection → Step 3 extract (only PROVEN/STATIC) → Step 5 fix. 
+4A bookkeeping `4eae37e` → 4B watchdog `c747796` → 4C hang-probe (infra `acf147f`, **not run**) → Step 3 extract (only PROVEN/STATIC) → Step 5 fix. 
 
 ## Five confirmed defects (baseline, verified)
 
@@ -58,13 +61,11 @@ debug `bc5647d`. `docs/audit/FINDINGS.md`.
 
 ## Last commits
 
-`fd13dd2 docs: hang audit inventory + Step 2 analysis, PROGRESS`;
+`acf147f` 4C infra + item-d; `c747796` 4B watchdog; `4eae37e` 4A; `fd783a7`; `fd13dd2 docs: hang audit inventory + Step 2 analysis, PROGRESS`;
 `0c40686 build: add ErrorProne and SpotBugs (non-blocking)`;
 `bc5647d fix: make the debug flag per server`; `3b58452` R-06; `6efdf20` R-03; `232a8a6` R-01;
 `952b287` R-02; `d457fe5` R-04.
 
 ## Next
 
-4C hang-probe + Step 3 extract barrier/phase/exclusive-access into `common/thread` pure classes; add
-watchdog), then Step 5 for STATIC/PROVEN hang candidates, then Step 6 `STATIC_ANALYSIS.md`, then
-Step 7, then Step 8. No stop-and-ask trigger hit in Step 0–2.
+Run `scripts/hang-probe.sh` (4C) to prove/disprove H-01/H-02; then Step 3 extract (only PROVEN/STATIC); then Step 5; then Step 6 `STATIC_ANALYSIS.md`; then Step 7; then Step 8. No stop-and-ask trigger hit.
