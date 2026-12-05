@@ -16,7 +16,7 @@ UNVERIFIED.
   classifications assigned; many items UNVERIFIED/SUSPECTED pending Step 3/5 repro.
 - **4A bookkeeping: DONE.** H-01..H-14 in `FINDINGS.md`; ranking above.
 - **4B watchdog: DONE.** `WorldThreadProgress` + `StallWatchdog` (`c747796`); report-only; `StallWatchdogTest`; smoke silent; no benchmark; overhead UNVERIFIED (no allocation; volatile writes; multiple `touch`/tick; no benchmark). `lastProgressNanos`, daemon watchdog, `crash-reports/worldthreader-stall-*`, simulated-stall test all present.
-- **4C hang-probe: INFRA ADDED, NOT RUN.** `FaultInjection` + `scripts/hang-probe.sh` (`acf147f`); no evidence table; no PROVEN hang.
+- **4C-0 probe hardened; 4C-1 partially run.** `FaultInjection` `static final ENABLED`, `inject-hang`, test-only; `scripts/hang-probe.sh` rewritten (server-JVM-only props, `JAVA_TOOL_OPTIONS` unset for helpers, trap, controls, `in-swap-end`, `before-within-tick`, `CLEAN_EXIT/HANG/PARTIAL`, `jcmd`×3, evidence, `pkill KnotServer`); `PREDICTIONS.md`. `FaultInjectionTest`. `9a85a1c`. Raw matrix output captured (see `docs/audit/evidence/` + `hang-probe-results.csv`). **CONTROL-A (clean stop) still not reproducing `CLEAN_EXIT` in this environment; controls not validated => results NOT yet used to promote findings.** `before-within-tick` observed `CLEAN_EXIT`; other injected cases `HANG`. No PROVEN promotion.
 - **Item (d) isSameThread: ANALYZED, not PROVEN.** `docs/audit/IS_SAME_THREAD_AUDIT.md`.
 - **Step 3: NOT STARTED.**
 - **Step 5 (fix confirmed hangs): NOT STARTED.** no PROVEN hang; no `synchronized`/lock/exclusive changes. candidates in `HANG_AUDIT.md`.
@@ -64,4 +64,4 @@ debug `bc5647d`. `docs/audit/FINDINGS.md`.
 
 ## Next
 
-Run `scripts/hang-probe.sh` (4C) to prove/disprove H-01/H-02; then Step 3 extract (only PROVEN/STATIC); then Step 5; then Step 6 `STATIC_ANALYSIS.md`; then Step 7; then Step 8. No stop-and-ask trigger hit.
+Re-run `scripts/hang-probe.sh` with validated CONTROL-A; produce predicted-vs-actual table; promote PROVEN; then Step 3 (only PROVEN/STATIC); Step 5; Step 6 `STATIC_ANALYSIS.md`; Step 7; Step 8. No stop-and-ask trigger hit.
