@@ -17,6 +17,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import no2.worldthreader.WorldThreaderMod;
 
 @Mixin(MinecraftServer.class)
 public abstract class MinecraftServerMixin implements MinecraftServerExtended {
@@ -29,10 +32,40 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
     }
 
     @Unique
+    private static final Set<String> WORLDTHREADER$nonParticipantWarned = ConcurrentHashMap.newKeySet();
+
+    @Unique
     private void acquireSingleThreadedWorldAccess() {
         if (this.worldthreader$isTickMultithreaded()) {
             WorldThreadingManager worldThreadingManager = Objects.requireNonNull(this.worldthreader$getThreadingManager());
+            // Fix A: only participants (world threads + main server thread) may take exclusive access.
+            // A non-participant can never reach a release point; granting it exclusive would leak and hang.
+            // It gets vanilla, non-exclusive behavior. This is the only Fix A behavior change.
+            if (!worldThreadingManager.isParticipant(Thread.currentThread())) {
+                worldthreader$warnNonParticipant(worldThreadingManager);
+                return; // vanilla
+            }
             worldThreadingManager.waitForExclusiveWorldAccess(false);
+        }
+    }
+
+    @Unique
+    private void worldthreader$warnNonParticipant(WorldThreadingManager worldThreadingManager) {
+        try {
+            StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+            String caller = stack.length > 3 ? stack[3].toString() : "unknown";
+            // ONE rate-limited warning per distinct caller, with the stack. Caller stack captured (rare).
+            if (WORLDTHREADER$nonParticipantWarned.add(caller + '@' + Thread.currentThread().getName())) {
+                StringBuilder sb = new StringBuilder(512);
+                sb.append("Worldthreader Fix A: non-participant thread '").append(Thread.currentThread().getName())
+                        .append("' called an injected exclusive getter; granting VANILLA non-exclusive access ")
+                        .append("(it can never reach a release point; exclusive would leak). It sees state mid-tick. caller=")
+                        .append(caller);
+                for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+                WorldThreaderMod.LOGGER.warn(sb.toString());
+            }
+        } catch (Throwable ignored) {
+            // diagnostics must never change behavior
         }
     }
 

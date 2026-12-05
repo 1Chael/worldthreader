@@ -22,6 +22,8 @@ import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Phaser;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -57,6 +59,9 @@ public class WorldThreadingManager {
 
 	// Fix B: set on terminate()/handleCrash(); parked threads must wake and exit. No bounded reclaim.
 	private volatile boolean exclusiveAccessPoisoned = false;
+
+	// Fix A diagnostics: capture caller stack at acquisition; for stall report. No behavior change.
+	private volatile StackTraceElement[] exclusiveAcquisitionStack = null;
 
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
@@ -174,9 +179,35 @@ public class WorldThreadingManager {
 	public static void ensureExclusiveScoreboardAccess(MinecraftServer server) {
 		WorldThreadingManager worldThreadingManager = ((MinecraftServerExtended) server).worldthreader$getThreadingManager();
 		if (worldThreadingManager != null && worldThreadingManager.isMultiThreadedPhase()) {
+			// Scoreboard diagnostics (NO behavior change; scoreboard exclusivity unchanged).
+			// When a NON-participant takes exclusive access through the scoreboard path, log ONE
+			// rate-limited warning with caller stack; acquisition stack is captured by
+			// waitForExclusiveWorldAccess for the stall report. If this path is ever the leak,
+			// the next report names it. NOT auto-disabling anything; NOT converting hang->exception.
+			Thread current = Thread.currentThread();
+			if (!worldThreadingManager.isParticipant(current)) {
+				String caller;
+				try {
+					StackTraceElement[] stack = current.getStackTrace();
+					caller = stack.length > 2 ? stack[2].toString() : "unknown";
+					if (worldThreader$scoreboardNonParticipantWarned.add(caller + '@' + current.getName())) {
+						StringBuilder sb = new StringBuilder(512);
+						sb.append("Worldthreader scoreboard diagnostic: NON-participant thread '").append(current.getName())
+								.append("' called ensureExclusiveScoreboardAccess; taking exclusive access anyway (scoreboard behavior UNCHANGED). ")
+								.append("A thread that can never reach a release point would leak; acquisition stack recorded for stall report. caller=")
+								.append(caller);
+						for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+						WorldThreaderMod.LOGGER.warn(sb.toString());
+					}
+				} catch (Throwable ignored) {
+					// diagnostics must never change behavior
+				}
+			}
             worldThreadingManager.waitForExclusiveWorldAccess(false);
         }
 	}
+
+	private static final Set<String> worldThreader$scoreboardNonParticipantWarned = ConcurrentHashMap.newKeySet();
 
 	public static void crashIfNoExclusiveScoreboardAccess(MinecraftServer server) {
 		if (!hasExclusiveScoreboardAccess(server)) {
@@ -218,6 +249,12 @@ public class WorldThreadingManager {
 
 	public boolean isWorldThread(Thread thread) {
 		return this.worldThreadSet.isWorldThread(thread);
+	}
+
+	/** Fix A: participant = world thread OR main server thread. */
+	public boolean isParticipant(Thread thread) {
+		return ExclusiveAccessPolicy.isParticipant(
+				isWorldThread(thread), thread == this.server.getRunningThread());
 	}
 
     public boolean isWorldThreadOf(ResourceKey<Level> dimension) {
@@ -269,6 +306,7 @@ public class WorldThreadingManager {
 		this.exclusiveAccessPoisoned = true;
 		this.threadsRequestingExclusiveWorldAccess.set(0);
 		this.threadWithExclusiveWorldAccess.set(null);
+		this.exclusiveAcquisitionStack = null;
 		this.resetOwnershipOfAllThreadOwnedObjects();
 		int wake = Math.max(1, this.numberOfLevels());
 		this.yieldingLevels.release(wake);
@@ -389,6 +427,7 @@ public class WorldThreadingManager {
 
 
 		this.threadWithExclusiveWorldAccess.set(currentThread);
+		this.exclusiveAcquisitionStack = new Exception().getStackTrace(); // diagnostics
 
 		//Now we have exclusive world access.
 		this.setOwnershipOfAllThreadOwnedObjects(currentThread);
@@ -429,6 +468,7 @@ public class WorldThreadingManager {
 				WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", threadsRequestingExclusiveAccess);
 			}
 			this.threadWithExclusiveWorldAccess.set(null);
+			this.exclusiveAcquisitionStack = null;
 			int levelsToRelease = this.numberOfLevels();
 
 			if (threadsRequestingExclusiveAccess == 0) {
