@@ -20,7 +20,7 @@ cleanup() {
     [ -n "$SERVER_PID" ] && kill -KILL "$SERVER_PID" 2>/dev/null || true
     [ -n "$GRADLE_PID" ] && kill -KILL -"$GRADLE_PID" 2>/dev/null || true
     [ -n "$GRADLE_PID" ] && kill -KILL "$GRADLE_PID" 2>/dev/null || true
-    pkill -KILL KnotServer 2>/dev/null || true
+    pkill -KILL -f 'fabric.dli.main' 2>/dev/null || true
     fuser -k "${PORT}/tcp" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -47,15 +47,24 @@ stop_server() {
     kill -TERM -"$gpid" 2>/dev/null || true; sleep 3
     [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
     kill -KILL -"$gpid" 2>/dev/null || true
+    pkill -KILL -f 'fabric.dli.main' 2>/dev/null || true
     wait "$gpid" 2>/dev/null || true
 }
 
 run_case() {
-    local case="$1" phase="$2" predicted="$3" dimension="${4:-}"
+    local case="$1" phase="$2" predicted="$3" dimension="${4:-}" expect_fired="${5:-}"
     local dir="$OUTROOT/$case"; local log="build/hang-probe-$case.log"
+    # disk preflight on the PROJECT directory
+    local pavail; pavail=$(df -Pk "$(pwd)" | awk 'NR==2{print $4}')
+    if [ "${pavail:-0}" -lt 3145728 ]; then echo "PREFLIGHT shortfall ${pavail}kb<3GB" >&2; echo "$case,PREFLIGHT_FAIL" >> "$RESULTS"; return 1; fi
     rm -rf "$dir" run/world 2>/dev/null
     mkdir -p "$dir"; echo "eula=true" > run/eula.txt; rm -rf run/world
+    # clear stale crash-reports / stall reports / dumps BEFORE each run
+    rm -f run/crash-reports/*.txt 2>/dev/null || true
     rm -f run/crash-reports/worldthreader-stall-*.txt 2>/dev/null || true
+    rm -f "$dir"/jcmd-*.txt 2>/dev/null || true
+    mkdir -p run/crash-reports
+    local run_start; run_start=$(date +%s)
     : > "$log"
 
     local -a props=()
@@ -88,12 +97,17 @@ run_case() {
 
     if [ "$phase" = "none" ] || [[ "$case" == external-exclusive* ]]; then
         # CONTROL-A + external-exclusive: injection props set, but issue clean stop after ready: injection props may be set; issue clean stop. CLEAN_EXIT iff process exits.
+        # CLEAN stop: kill ONLY the server process (graceful); do NOT kill gradle ourselves -> avoids 143=KILLED_BY_PROBE
         [ -n "$spid" ] && kill -TERM "$spid" 2>/dev/null || true
-        kill -TERM -"$gpid" 2>/dev/null || true
-        kill -TERM "$gpid" 2>/dev/null || true
         local w=0
         while kill -0 "$gpid" 2>/dev/null; do sleep 1; w=$((w+1)); [ "$w" -ge "$TIMEOUT" ] && break; done
         if kill -0 "$gpid" 2>/dev/null; then result="HANG"; else wait "$gpid"; exitcode=$?; result="CLEAN_EXIT"; fi
+        # contract: 143/137 caused by our own kill = KILLED_BY_PROBE, never CLEAN_EXIT
+        [ "${exitcode:-0}" = "143" ] || [ "${exitcode:-0}" = "137" ] && result="KILLED_BY_PROBE"
+        # ready=0 => INVALID, never CLEAN_EXIT
+        [ "$ready" -eq 1 ] || result="INVALID"
+        # injection cases must show a fired line unless expect_fired=0
+        if [ "$expect_fired" = "1" ] && ! grep -q "FAULT-INJECT fired" "$log"; then result="INVALID"; fi
     else
         if ! kill -0 "$gpid" 2>/dev/null; then
             wait "$gpid"; exitcode=$?; result="CLEAN_EXIT"
@@ -109,8 +123,10 @@ run_case() {
     ls run/crash-reports/worldthreader-stall-*.txt >/dev/null 2>&1 && crash="${crash}+watchdog" || true
 
     cp "$log" "$dir/server.log" 2>/dev/null || true
-    cp run/crash-reports/worldthreader-stall-*.txt "$dir/" 2>/dev/null || true
-    cp run/crash-reports/crash-*.txt "$dir/" 2>/dev/null || true
+    # copy only files newer than run start
+    find run/crash-reports -name 'worldthreader-stall-*.txt' -newermt "@$run_start" -exec cp {} "$dir/" \; 2>/dev/null || true
+    find run/crash-reports -name 'crash-*.txt' -newermt "@$run_start" -exec cp {} "$dir/" \; 2>/dev/null || true
+    find run -name '*thread-print*' -newermt "@$run_start" -exec cp {} "$dir/" \; 2>/dev/null || true
     printf 'case=%s\nphase=%s\npredicted=%s\nactual=%s\nready=%s\nexitcode=%s\ncrash=%s\n' \
         "$case" "$phase" "$predicted" "$result" "$ready" "$exitcode" "$crash" > "$dir/RESULT.txt"
 
@@ -122,10 +138,12 @@ run_case() {
 
 echo "controls + matrix; timeout=${TIMEOUT}s port=$PORT"
 run_case CONTROL-A none CLEAN_EXIT
-run_case CONTROL-B inject-hang HANG
-run_case external-exclusive external-exclusive CLEAN_EXIT
-run_case external-exclusivegetFunctions external-exclusivegetFunctions CLEAN_EXIT
-run_case external-exclusiveoverworld external-exclusiveoverworld CLEAN_EXIT
+run_case CONTROL-B inject-hang HANG "" 1
+# CONTROL-C: external-exclusive ENABLED but fake target phase -> nothing fires -> CLEAN_EXIT; regression for maybeHang bug
+run_case CONTROL-C __fake__ CLEAN_EXIT "" 0
+run_case external-exclusive external-exclusive CLEAN_EXIT "" 1
+run_case external-exclusivegetFunctions external-exclusivegetFunctions CLEAN_EXIT "" 1
+run_case external-exclusiveoverworld external-exclusiveoverworld CLEAN_EXIT "" 1
 for phase in before-first-barrier before-within-tick between-within-tick-barriers in-swap-start in-swap-end in-exclusive-access in-release-level in-reacquire-level; do
     run_case "$phase" "$phase" UNKNOWN
 done
