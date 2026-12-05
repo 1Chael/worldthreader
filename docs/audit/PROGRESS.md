@@ -34,6 +34,13 @@ UNVERIFIED.
 R-04 `d457fe5`; R-02 `952b287`; R-01 `232a8a6`; R-03 `6efdf20`; R-06 `3b58452`; plus per-server
 debug `bc5647d`. `docs/audit/FINDINGS.md`.
 
+## Last commits
+
+`fd13dd2 docs: hang audit inventory + Step 2 analysis, PROGRESS`;
+`0c40686 build: add ErrorProne and SpotBugs (non-blocking)`;
+`bc5647d fix: make the debug flag per server`; `3b58452` R-06; `6efdf20` R-03; `232a8a6` R-01;
+`952b287` R-02; `d457fe5` R-04.
+
 ## Next
 
 Step 3 + Step 4 (extract barrier/phase/exclusive-access into `common/thread` pure classes; add
