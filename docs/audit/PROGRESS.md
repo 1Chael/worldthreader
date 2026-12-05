@@ -14,16 +14,12 @@ UNVERIFIED.
   `javap -p -c` on 26.2 `BlockableEventLoop`, `ServerChunkCache`, `MinecraftServer`.
 - **Step 2 (analysis): DONE (documented).** Step-2 a–j answers with evidence in `HANG_AUDIT.md`;
   classifications assigned; many items UNVERIFIED/SUSPECTED pending Step 3/5 repro.
-- **Step 3 (make hang logic testable): NOT STARTED** (only after 4C proof; only PROVEN/STATIC). No `common/thread` extraction yet; no
-  deterministic interleaving tests yet.
 - **4A bookkeeping: DONE.** H-01..H-14 in `FINDINGS.md`; ranking above.
-- **4B watchdog: DONE.** `WorldThreadProgress` + `StallWatchdog` (`c747796`); report-only; `StallWatchdogTest`; smoke silent; no benchmark; overhead UNVERIFIED (no allocation; volatile writes; multiple `touch`/tick). No `lastProgressNanos`, no daemon watchdog, no
-  `crash-reports` writer, no simulated-stall test.
+- **4B watchdog: DONE.** `WorldThreadProgress` + `StallWatchdog` (`c747796`); report-only; `StallWatchdogTest`; smoke silent; no benchmark; overhead UNVERIFIED (no allocation; volatile writes; multiple `touch`/tick; no benchmark). `lastProgressNanos`, daemon watchdog, `crash-reports/worldthreader-stall-*`, simulated-stall test all present.
 - **4C hang-probe: INFRA ADDED, NOT RUN.** `FaultInjection` + `scripts/hang-probe.sh` (`acf147f`); no evidence table; no PROVEN hang.
 - **Item (d) isSameThread: ANALYZED, not PROVEN.** `docs/audit/IS_SAME_THREAD_AUDIT.md`.
 - **Step 3: NOT STARTED.**
-- **Step 5 (fix confirmed hangs): NOT STARTED.** no PROVEN hang; no `synchronized`/lock/exclusive changes. No hang PROVEN yet; candidates recorded in
-  `HANG_AUDIT.md`. No `synchronized`/exclusive-access changes made this session.
+- **Step 5 (fix confirmed hangs): NOT STARTED.** no PROVEN hang; no `synchronized`/lock/exclusive changes. candidates in `HANG_AUDIT.md`.
 - **Step 6 (static-analysis triage): NOT STARTED (partially wired).** ErrorProne + SpotBugs added
   non-blocking; `spotbugsMain` runs in `build` (exit code 1, `ignoreFailures`); **no
   `STATIC_ANALYSIS.md`, no triage, no committed baseline counts** yet. 100 ErrorProne warnings
