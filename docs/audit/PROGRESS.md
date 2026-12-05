@@ -72,3 +72,12 @@ Re-run `scripts/hang-probe.sh` with validated CONTROL-A; produce predicted-vs-ac
 - Step 2 started: `ScoreMixin.pack` `@Overwrite`→`@ModifyReturnValue` (`1cd2232`), R-04 test 22/0/0 + smoke. 
 - `@Redirect`→`@WrapOperation`, `@Overwrite`→`@WrapMethod`, `require=0`, `worldthreader-compat.json`/`IMixinConfigPlugin`, `active=false` no-mutation test, `worldthreader$`, startup risky-mod report, `worldthreader-stall`, `Lithium+optimizer` smoke, compatibility matrix — NOT completed. `worldthreader-compat.json` not created. `watchdog` not wired to risky-mod list. `active=false` not fully verified. 
 - Pause hang-probe. 
+
+## Round 2 continued
+
+- `ScoreMixin` handler `worldthreader$pack` (`b0fb0ec`). 
+- `smoke-server.sh` picks free port + kills leftovers (`b0fb0ec`). 
+- build+tests 22/0/0 + jcstress 16/16 + smoke OK. 
+- `WorldThreaderMixinPlugin` + `config/worldthreader-compat.json` `disabledMixinGroups`, unknown warn, no auto-disable; `activePlugin`, `mixinApplyErrors`, `postApply` (`68173c7`). 
+- `StartupCompatReport` read-only log + `logs/worldthreader-startup.txt`; minecraft/wt + active/debug + riskyMods + riskyLoaded + minecraftDependencyMismatch + mixin apply; `SERVER_STARTED`. Smoke produced report (`active=true`, no risky, no mismatch, no apply errors, applied=67/71). 
+- NOT completed: `safety-critical` column; `@Redirect→@WrapOperation`, `@Overwrite→@WrapMethod`, `require=0`; `active=false` no-mutation test; watchdog risky-mod list; version-mismatch unit test; `mixin export diff`; compatibility matrix `Lithium+other optimizer`; resume CONTROL-A 5/5 + `between-within-tick-barriers` (noted next). 
