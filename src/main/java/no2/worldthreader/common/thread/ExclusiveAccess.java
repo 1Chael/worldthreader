@@ -27,6 +27,9 @@ public final class ExclusiveAccess {
     private final Semaphore reacquireLevels = new Semaphore(0);
     private volatile boolean poisoned = false; // Fix B
     private final AtomicReference<Thread> threadWithExclusiveWorldAccess = new AtomicReference<>(null);
+    private volatile StackTraceElement[] acquisitionStack = null; // diagnostics
+
+    public StackTraceElement[] acquisitionStack() { return this.acquisitionStack; }
 
     public ExclusiveAccess(IntSupplier numberOfLevels, Predicate<Thread> isWorldThread,
                            Predicate<Thread> participant, Ownership ownership) {
@@ -124,6 +127,7 @@ public final class ExclusiveAccess {
         if (this.poisoned) { return; }
 
         this.threadWithExclusiveWorldAccess.set(currentThread);
+        this.acquisitionStack = new Exception().getStackTrace(); // diagnostics
         this.ownership.setOwner(currentThread);
     }
 
@@ -134,6 +138,7 @@ public final class ExclusiveAccess {
             this.ownership.resetOwnership();
             int threadsRequestingExclusiveAccess = this.threadsRequestingExclusiveWorldAccess.decrementAndGet();
             this.threadWithExclusiveWorldAccess.set(null);
+            this.acquisitionStack = null;
             int levelsToRelease = numberOfLevels();
 
             if (threadsRequestingExclusiveAccess == 0) {
@@ -155,6 +160,7 @@ public final class ExclusiveAccess {
         this.poisoned = true;
         this.threadsRequestingExclusiveWorldAccess.set(0);
         this.threadWithExclusiveWorldAccess.set(null);
+        this.acquisitionStack = null;
         this.ownership.resetOwnership();
         int wake = Math.max(1, numberOfLevels());
         this.yieldingLevels.release(wake);

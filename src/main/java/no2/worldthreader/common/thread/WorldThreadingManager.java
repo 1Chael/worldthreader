@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static no2.worldthreader.init.ModGameRules.INITIAL_FALSE;
 
-public class WorldThreadingManager {
+public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 
 	/**
 	 * Per-server debug flag. It is synchronized from the {@code worldthreader:debug} game rule on
@@ -48,20 +48,8 @@ public class WorldThreadingManager {
 	private volatile StallWatchdog watchdog;
 
 
-	private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
-
-	private final Semaphore yieldingLevels = new Semaphore(0); //Usually 0, unless threads are currently trying to give the world to another thread which hasn't acquired it yet
-	private final Semaphore reacquireLevels = new Semaphore(0); //Usually 0, unless a thread is currently giving back its exclusive world access to the world threads
-
-
-	//This variable is only modified by the owner of the permit from the semaphore (using the semaphore like a mutex)
-	private final AtomicReference<Thread> threadWithExclusiveWorldAccess = new AtomicReference<>(null);
-
-	// Fix B: set on terminate()/handleCrash(); parked threads must wake and exit. No bounded reclaim.
-	private volatile boolean exclusiveAccessPoisoned = false;
-
-	// Fix A diagnostics: capture caller stack at acquisition; for stall report. No behavior change.
-	private volatile StackTraceElement[] exclusiveAcquisitionStack = null;
+	// Exclusive-access protocol delegated to no-Minecraft-type ExclusiveAccess (manager delegates; scoreboard + Fix A/B intact).
+	private final ExclusiveAccess exclusiveAccess;
 
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
@@ -93,6 +81,8 @@ public class WorldThreadingManager {
 		// Start only after every registration above, so a world thread never observes a
 		// partially constructed thread set (R-01).
 		this.worldThreadSet.startAll();
+		this.exclusiveAccess = new ExclusiveAccess(
+				this::numberOfLevels, this::isWorldThread, this::isParticipant, this);
 		// Low-overhead, report-only stall watchdog. No behavior change on a healthy server.
 		try {
 			java.nio.file.Path crashReports = this.server.getServerDirectory().resolve("crash-reports");
@@ -143,21 +133,21 @@ public class WorldThreadingManager {
 				phaserSnapshot("tickBarrier", this.tickBarrier),
 				phaserSnapshot("withinTickBarrier", this.withinTickBarrier),
 				new StallWatchdog.ExclusiveState(
-						String.valueOf(this.threadWithExclusiveWorldAccess.get()),
-						this.threadsRequestingExclusiveWorldAccess.get(),
-						this.yieldingLevels.availablePermits(),
-						this.reacquireLevels.availablePermits(),
+						String.valueOf(this.exclusiveAccess.exclusiveHolder()),
+						this.exclusiveAccess.threadsRequestingExclusiveWorldAccess(),
+						this.exclusiveAccess.yieldingPermits(),
+						this.exclusiveAccess.reacquirePermits(),
 						holderNotParticipant(),
 						formatAcquisitionStack()));
 	}
 
 	private boolean holderNotParticipant() {
-		Thread holder = this.threadWithExclusiveWorldAccess.get();
+		Thread holder = this.exclusiveAccess.exclusiveHolder();
 		return holder != null && !isParticipant(holder);
 	}
 
 	private String formatAcquisitionStack() {
-		StackTraceElement[] stack = this.exclusiveAcquisitionStack;
+		StackTraceElement[] stack = this.exclusiveAccess.acquisitionStack();
 		if (stack == null || stack.length == 0) return null;
 		StringBuilder sb = new StringBuilder(512);
 		for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
@@ -234,7 +224,7 @@ public class WorldThreadingManager {
 		WorldThreadingManager worldThreadingManager = ((MinecraftServerExtended) server).worldthreader$getThreadingManager();
 		if (worldThreadingManager != null && worldThreadingManager.isMultiThreadedPhase()) {
 			Thread currentThread = Thread.currentThread();
-			Thread thread = worldThreadingManager.threadWithExclusiveWorldAccess.get();
+			Thread thread = worldThreadingManager.exclusiveAccess.exclusiveHolder();
 			return thread == currentThread;
 		}
 		return true;
@@ -313,53 +303,23 @@ public class WorldThreadingManager {
 	public void terminate() {
 		this.tickBarrier.forceTermination();
 		this.withinTickBarrier.forceTermination();
-		this.releaseOrPoisonExclusiveAccess(); // Fix B
-	}
-
-	/** Fix B (not hot path): wake anything parked on exclusive access so nothing stays stranded on crash/terminate. */
-	private void releaseOrPoisonExclusiveAccess() {
-		this.exclusiveAccessPoisoned = true;
-		this.threadsRequestingExclusiveWorldAccess.set(0);
-		this.threadWithExclusiveWorldAccess.set(null);
-		this.exclusiveAcquisitionStack = null;
-		this.resetOwnershipOfAllThreadOwnedObjects();
-		int wake = Math.max(1, this.numberOfLevels());
-		this.yieldingLevels.release(wake);
-		this.reacquireLevels.release(wake);
+		this.exclusiveAccess.terminate(); // Fix B
 	}
 
 	public void threadingSafePoint() {
 		this.tryGiveAwayExclusiveWorldAccess();
-		if (this.threadsRequestingExclusiveWorldAccess.get() > 0) {
+		if (this.exclusiveAccess.threadsRequestingExclusiveWorldAccess() > 0) {
 			this.releaseLevel();
 			this.reacquireLevel();
 		}
 	}
 
 	public void releaseLevel() {
-		FaultInjection.maybeThrow("in-release-level", Thread.currentThread().getName());
-		if (this.exclusiveAccessPoisoned) { return; } // Fix B
-		if (!this.isWorldThread(Thread.currentThread())) {
-			throw new IllegalCallerException("Only level threads can release their level for other threads!");
-		}
-		this.yieldingLevels.release();
+		this.exclusiveAccess.releaseLevel();
 	}
 
 	private void reacquireLevel() {
-		FaultInjection.maybeThrow("in-reacquire-level", Thread.currentThread().getName());
-		if (this.exclusiveAccessPoisoned) { return; } // Fix B
-		if (!this.isWorldThread(Thread.currentThread())) {
-			throw new IllegalCallerException("Only level threads can release reacquire their level after yielding!");
-		}
-		if (this.threadsRequestingExclusiveWorldAccess.get() == 0) {
-			boolean b = this.yieldingLevels.tryAcquire();
-			if (b) {
-				return;
-			}
-			//If tryAcquire didn't work, it is guaranteed that we can reacquire below, since some other thread must have taken exclusive access
-		}
-		this.reacquireLevels.acquireUninterruptibly();
-		if (this.exclusiveAccessPoisoned) { return; } // Fix B
+		this.exclusiveAccess.reacquireLevel();
 	}
 
 	/**
@@ -400,10 +360,8 @@ public class WorldThreadingManager {
 	 * After each safe point the threads will no longer access the other worlds until this function is called again.
 	 */
     public void waitForExclusiveWorldAccess(boolean noDebug) {
-		FaultInjection.maybeThrow("in-exclusive-access", Thread.currentThread().getName());
-		if (this.exclusiveAccessPoisoned) { return; } // Fix B
 		Thread currentThread = Thread.currentThread();
-		Thread thread = this.threadWithExclusiveWorldAccess.get();
+		Thread thread = this.exclusiveAccess.exclusiveHolder();
 
 		if (this.debug) {
 			if (thread != currentThread) {
@@ -417,40 +375,26 @@ public class WorldThreadingManager {
 			new Exception().printStackTrace();
 		}
 		if (thread == currentThread) {
-			return;
+			// Reentrant; but still route through core to preserve exact semantics.
 		}
 
-		this.threadsRequestingExclusiveWorldAccess.getAndIncrement();
-		if (this.isWorldThread(currentThread)) {
-			this.yieldingLevels.release(); //Release our own level first to avoid deadlocks
-		}
-		//In case other threads have not reacquired their level (e.g. due to being in a barrier), we have to acquire
-		// those as well.
-		int toAcquire = this.numberOfLevels();
-		//Non-atomic acquiring is fine here, since threadsRequestingExclusiveWorldAccess != 0 is ensured here, and other
-		// threads only release to the reacquireLevels semaphore when threadsRequestingExclusiveWorldAccess == 0
-		int availableReacquirePermits = this.reacquireLevels.availablePermits();
-		if (availableReacquirePermits > 0)
-			if (this.reacquireLevels.tryAcquire(availableReacquirePermits)) {
-				toAcquire -= availableReacquirePermits;
-			}
-
-		if (toAcquire > 0) {
-			//If multiple threads try to acquire exclusive world access, all but one will block here
-			this.yieldingLevels.acquireUninterruptibly(toAcquire); //Also have to acquire our own level after releasing before
-		}
-
-
-		this.threadWithExclusiveWorldAccess.set(currentThread);
-		this.exclusiveAcquisitionStack = new Exception().getStackTrace(); // diagnostics
-
-		//Now we have exclusive world access.
-		this.setOwnershipOfAllThreadOwnedObjects(currentThread);
+		this.exclusiveAccess.waitForExclusiveWorldAccess(noDebug);
+		//Now we have exclusive world access (or reentrant no-op); ownership set by ExclusiveAccess.Ownership.
 		if (this.debug) {
 			WorldThreaderMod.LOGGER.info("Thread {} has acquired exclusive world access", currentThread.getName());
-			WorldThreaderMod.LOGGER.info("Total threads requesting exclusive world access: {}", this.threadsRequestingExclusiveWorldAccess.get());
+			WorldThreaderMod.LOGGER.info("Total threads requesting exclusive world access: {}", this.exclusiveAccess.threadsRequestingExclusiveWorldAccess());
         }
     }
+
+	@Override
+	public void setOwner(Thread currentThread) {
+		setOwnershipOfAllThreadOwnedObjects(currentThread);
+	}
+
+	@Override
+	public void resetOwnership() {
+		resetOwnershipOfAllThreadOwnedObjects();
+	}
 
 	private void setOwnershipOfAllThreadOwnedObjects(Thread currentThread) {
 		this.worldThreadSet.forEachOwned((owner, threadOwnedObjects) -> {
@@ -473,33 +417,14 @@ public class WorldThreadingManager {
     }
 
     public void tryGiveAwayExclusiveWorldAccess() {
-		if (this.exclusiveAccessPoisoned) { return; } // Fix B
-		Thread thread = this.threadWithExclusiveWorldAccess.get();
-		if (thread != null && thread == Thread.currentThread()) {
-			this.resetOwnershipOfAllThreadOwnedObjects();
-			int threadsRequestingExclusiveAccess = this.threadsRequestingExclusiveWorldAccess.decrementAndGet();
-			if (this.debug) {
-				WorldThreaderMod.LOGGER.info("Thread {} releasing exclusive world access", thread.getName());
-				WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", threadsRequestingExclusiveAccess);
-			}
-			this.threadWithExclusiveWorldAccess.set(null);
-			this.exclusiveAcquisitionStack = null;
-			int levelsToRelease = this.numberOfLevels();
-
-			if (threadsRequestingExclusiveAccess == 0) {
-				if (this.isWorldThread(thread)) {
-					levelsToRelease--;
-				}
-				//Give back levels to the level threads
-				this.reacquireLevels.release(levelsToRelease);
-			} else {
-				//Yield all levels again to allow waiting thread to progress
-				this.yieldingLevels.release(levelsToRelease);
-				if (this.isWorldThread(thread)) {
-					this.reacquireLevel();
-				}
-			}
-        }
+		boolean wasHolder = this.exclusiveAccess.exclusiveHolder() == Thread.currentThread();
+		Thread thread = this.exclusiveAccess.exclusiveHolder();
+		int before = this.exclusiveAccess.threadsRequestingExclusiveWorldAccess();
+		this.exclusiveAccess.tryGiveAwayExclusiveWorldAccess();
+		if (wasHolder && this.debug) {
+			WorldThreaderMod.LOGGER.info("Thread {} releasing exclusive world access", thread != null ? thread.getName() : "?");
+			WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", before - 1);
+		}
     }
 
 
@@ -508,7 +433,7 @@ public class WorldThreadingManager {
 			this.crashReport = crashReport;
 			this.tickBarrier.forceTermination(); //Destroy the tick barrier to prevent all threads from entering a new tick and to wake up the main thread.
             //The main thread will call throwCrashReportIfPresent()
-			this.releaseOrPoisonExclusiveAccess(); // Fix B
+			this.exclusiveAccess.terminate(); // Fix B
 		} else {
 			this.crashReport.addCategory("Crashing while already crashing").setDetail("Crash Report", crashReport);
 		}
