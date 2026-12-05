@@ -5,7 +5,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended;
+import no2.worldthreader.common.thread.FaultInjection;
 import no2.worldthreader.common.thread.WorldThreadingManager;
+import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -74,7 +76,37 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
             at = @At("HEAD")
     )
     private void avoidParallelWorldAccess1(CallbackInfoReturnable<Iterable<ServerLevel>> cir) {
+        // TEST-ONLY probe 'external-exclusive' (FaultInjection; never active in production).
+        worldthreader$maybeSpawnExternalExclusive((MinecraftServer)(Object) this);
         this.acquireSingleThreadedWorldAccess();
+    }
+
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean WORLDTHREADER$externalSpawned =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    @Unique
+    private void worldthreader$maybeSpawnExternalExclusive(MinecraftServer server) {
+        try {
+            if (!FaultInjection.ENABLED) return;
+            String phase = FaultInjection.PHASE;
+            if (phase == null || !phase.startsWith("external-exclusive")) return;
+            if (!WORLDTHREADER$externalSpawned.compareAndSet(false, true)) return; // oneShot
+            final String which = phase.substring("external-exclusive".length());
+            Thread t = new Thread(() -> {
+                try {
+                    if (which.equals("getFunctions")) { server.getFunctions(); }
+                    else if (which.equals("overworld")) { server.overworld(); }
+                    else { server.getAllLevels(); }
+                    // then idle forever, no safe point (real hang shape)
+                    java.util.concurrent.locks.LockSupport.park();
+                } catch (Throwable ignored) {}
+            }, "DefaultDispatcher-test");
+            t.setDaemon(true);
+            t.start();
+        } catch (Throwable ignored) {
+            // test-only; never affects production
+        }
     }
 
     @Inject(
