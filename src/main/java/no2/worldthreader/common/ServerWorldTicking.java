@@ -50,7 +50,43 @@ public class ServerWorldTicking {
         ThreadLocals.WORLD_THREAD_MINECRAFT_SERVER_ACCESS.remove();
     }
 
+    private static final java.util.concurrent.atomic.AtomicBoolean WORLDTHREADER$externalSpawned =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private static void worldthreader$maybeSpawnExternalExclusive(MinecraftServer server, WorldThreadingManager worldThreadingManager) {
+        try {
+            if (!no2.worldthreader.common.thread.FaultInjection.ENABLED) return;
+            String phase = no2.worldthreader.common.thread.FaultInjection.PHASE;
+            if (phase == null || !phase.startsWith("external-exclusive")) return;
+            // called while world threads are inside a tick; print gating values
+            boolean active = worldThreadingManager != null;
+            boolean tickMulti = active && worldThreadingManager.isMultiThreadedPhase();
+            int worldThreads = active ? worldThreadingManager.numberOfLevels() : -1;
+            // not gating spawn on Fix A / isTickMultithreaded; just report
+            if (!WORLDTHREADER$externalSpawned.compareAndSet(false, true)) return; // oneShot
+            final String which = phase.substring("external-exclusive".length());
+            no2.worldthreader.common.thread.FaultInjection.logFired(phase, "unknown");
+            System.out.println("FAULT-INJECT external-exclusive active=" + active + " isTickMultithreaded=" + tickMulti
+                    + " worldThreads=" + worldThreads + " target=" + (which.isEmpty() ? "getAllLevels" : which));
+            final MinecraftServer srv = server;
+            Thread t = new Thread(() -> {
+                try {
+                    if (which.equals("getFunctions")) { srv.getFunctions(); }
+                    else if (which.equals("overworld")) { srv.overworld(); }
+                    else { srv.getAllLevels(); }
+                    System.out.println("FAULT-INJECT external-exclusive returned thread=DefaultDispatcher-test");
+                    java.util.concurrent.locks.LockSupport.park(); // idle, no safe point (real hang shape)
+                } catch (Throwable ignored) {}
+            }, "DefaultDispatcher-test");
+            t.setDaemon(true);
+            t.start();
+        } catch (Throwable ignored) { /* test-only; never affects production */ }
+    }
+
     public static void tickThreaded(MinecraftServer server, WorldThreadingManager worldThreadingManager, ServerLevel serverLevel) {
+        // TEST-ONLY external-exclusive probe (FaultInjection; inert unless enabled + phase=external-exclusive*).
+        // Version-independent: does NOT depend on any Fix A code. No production behavior when disabled.
+        worldthreader$maybeSpawnExternalExclusive(server, worldThreadingManager);
         //TODO Issues mostly with Command Blocks: Level Properties, Level Info is not threadsafe.
 
         final BooleanSupplier shouldKeepTicking = worldThreadingManager::shouldKeepTickingThreaded;

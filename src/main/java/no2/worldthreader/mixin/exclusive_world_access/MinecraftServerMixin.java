@@ -5,7 +5,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
 import no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended;
-import no2.worldthreader.common.thread.FaultInjection;
 import no2.worldthreader.common.thread.WorldThreadingManager;
 import net.minecraft.server.MinecraftServer;
 import org.jetbrains.annotations.Nullable;
@@ -76,51 +75,7 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
             at = @At("HEAD")
     )
     private void avoidParallelWorldAccess1(CallbackInfoReturnable<Iterable<ServerLevel>> cir) {
-        // TEST-ONLY probe 'external-exclusive' (FaultInjection; never active in production).
-        worldthreader$maybeSpawnExternalExclusive((MinecraftServer)(Object) this);
         this.acquireSingleThreadedWorldAccess();
-    }
-
-    @Unique
-    private static final java.util.concurrent.atomic.AtomicBoolean WORLDTHREADER$externalSpawned =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
-
-    @Unique
-    private void worldthreader$maybeSpawnExternalExclusive(MinecraftServer server) {
-        try {
-            if (!FaultInjection.ENABLED) return;
-            String phase = FaultInjection.PHASE;
-            if (phase == null || !phase.startsWith("external-exclusive")) return;
-            // only inject once multithreaded ticking is active (like the real post-Done hang; not constructor)
-            if (!((MinecraftServerExtended)(Object) server).worldthreader$isTickMultithreaded()) return;
-            if (!WORLDTHREADER$externalSpawned.compareAndSet(false, true)) return; // oneShot
-            final String which = phase.substring("external-exclusive".length());
-            // test-only injection logging (matches production harness contract)
-            try {
-                no2.worldthreader.common.thread.WorldThreadingManager wtm =
-                        ((MinecraftServerExtended)(Object) server).worldthreader$getThreadingManager();
-                boolean active = wtm != null;
-                boolean tickMulti = ((MinecraftServerExtended)(Object) server).worldthreader$isTickMultithreaded();
-                int worldThreads = wtm != null ? wtm.numberOfLevels() : -1;
-                System.out.println("FAULT-INJECT fired phase=" + phase + " dim=unknown thread=" + Thread.currentThread().getName());
-                System.out.println("FAULT-INJECT external-exclusive active=" + active + " isTickMultithreaded=" + tickMulti
-                        + " worldThreads=" + worldThreads + " target=" + (which.isEmpty() ? "getAllLevels" : which));
-            } catch (Throwable ignored) {}
-            Thread t = new Thread(() -> {
-                try {
-                    if (which.equals("getFunctions")) { server.getFunctions(); }
-                    else if (which.equals("overworld")) { server.overworld(); }
-                    else { server.getAllLevels(); }
-                    System.out.println("FAULT-INJECT external-exclusive returned thread=DefaultDispatcher-test");
-                    // then idle forever, no safe point (real hang shape)
-                    java.util.concurrent.locks.LockSupport.park();
-                } catch (Throwable ignored) {}
-            }, "DefaultDispatcher-test");
-            t.setDaemon(true);
-            t.start();
-        } catch (Throwable ignored) {
-            // test-only; never affects production
-        }
     }
 
     @Inject(
