@@ -2,6 +2,7 @@ package no2.worldthreader.mixin.threadsafe_scoreboard;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.numbers.NumberFormat;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import net.minecraft.world.scores.Score;
 import no2.worldthreader.common.scoreboard.AtomicArithmeticScore;
 import org.jetbrains.annotations.Nullable;
@@ -56,12 +57,12 @@ public abstract class ScoreMixin implements AtomicArithmeticScore {
     }
 
     /**
-     * @author 2No2Name
-     * @reason pack() reads the vanilla fields directly, which would bypass the atomic mirrors and
-     * persist stale/default scoreboard data. Persist the mirrors instead.
+     * pack() reads the vanilla fields directly, which would bypass the atomic mirrors and
+     * persist stale/default scoreboard data. Replace the returned value with the atomic mirrors.
+     * @ModifyReturnValue (not @Overwrite) so other mods' injectors on pack() can cooperate.
      */
-    @Overwrite
-    public Score.Packed pack() {
+    @ModifyReturnValue(method = "pack", at = @At("RETURN"))
+    public Score.Packed pack(Score.Packed original) {
         return new Score.Packed(
                 this.atomicValue.get(),
                 this.atomicLocked.get(),
