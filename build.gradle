@@ -5,6 +5,8 @@ plugins {
     id 'maven-publish'
     id "me.modmuss50.mod-publish-plugin" version "2.1.0"
     id "io.github.reyerizo.gradle.jcstress" version "1.0.0"
+    id "com.github.spotbugs" version "6.5.13"
+    id "net.ltgt.errorprone" version "5.2.0"
 }
 
 version = project.mod_version
@@ -39,6 +41,9 @@ dependencies {
     testImplementation platform("org.junit:junit-bom:5.14.4")
     testImplementation "org.junit.jupiter:junit-jupiter"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+
+    // Static analysis is report-only (see docs/audit/STATIC_ANALYSIS.md).
+    errorprone "com.google.errorprone:error_prone_core:2.52.0"
 }
 
 test {
@@ -108,6 +113,24 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
     it.options.release = 25
+    // Report-only: static analysis must not break the normal build.
+    it.options.errorprone {
+        allErrorsAsWarnings = true
+        disableWarningsInGeneratedCode = true
+    }
+}
+
+spotbugs {
+    ignoreFailures = true
+    effort = "max"
+    reportLevel = "low"
+}
+
+tasks.withType(com.github.spotbugs.snom.SpotBugsTask).configureEach {
+    reports {
+        html.required = true
+        xml.required = true
+    }
 }
 
 java {
