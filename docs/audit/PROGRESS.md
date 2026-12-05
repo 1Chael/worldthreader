@@ -17,7 +17,7 @@ UNVERIFIED.
 - **Step 3 (make hang logic testable): NOT STARTED** (after 4C; only PROVEN/STATIC). No `common/thread` extraction yet; no
   deterministic interleaving tests yet.
 - **4A bookkeeping: DONE.** H-01..H-14 in `FINDINGS.md`; ranking above.
-- **Step 4B (watchdog): IN PROGRESS.** No `lastProgressNanos`, no daemon watchdog, no
+- **Step 4B (watchdog): NOT STARTED.** No `lastProgressNanos`, no daemon watchdog, no
   `crash-reports` writer, no simulated-stall test.
 - **Step 5 (fix confirmed hangs): NOT STARTED.** No hang PROVEN yet; candidates recorded in
   `HANG_AUDIT.md`. No `synchronized`/exclusive-access changes made this session.
