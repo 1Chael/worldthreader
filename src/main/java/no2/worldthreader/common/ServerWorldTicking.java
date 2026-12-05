@@ -12,6 +12,7 @@ import no2.worldthreader.common.mixin_support.interfaces.ServerWorldExtended;
 import no2.worldthreader.common.thread.ThreadHelper;
 import no2.worldthreader.common.thread.ThreadLocals;
 import no2.worldthreader.common.thread.ThreadOwnedObject;
+import no2.worldthreader.common.thread.FaultInjection;
 import no2.worldthreader.common.thread.WorldThreadingManager;
 
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ public class ServerWorldTicking {
         boolean continueMultithreading = true;
         while (continueMultithreading) {
             //Start of tick barrier
+            FaultInjection.maybeThrow("before-first-barrier", serverWorld.dimension().identifier().toString());
             if (worldThreadingManager.tickBarrier() < 0) {
                 continueMultithreading = false;
             } else {
@@ -61,12 +63,14 @@ public class ServerWorldTicking {
             profilerFiller.push("tick");
 
             crashReason = "Exception ticking world";
+            FaultInjection.maybeThrow("before-within-tick", serverLevel.dimension().identifier().toString());
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.WORLD_TICK);
             worldThreadingManager.worldthreader$touch("WORLD_TICK");
             serverLevel.tick(shouldKeepTicking);
 
             crashReason = "Exception receiving entities from other worlds";
+            FaultInjection.maybeThrow("between-within-tick-barriers", serverLevel.dimension().identifier().toString());
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.RECEIVE_TELEPORTS);
             worldThreadingManager.worldthreader$touch("RECEIVE_TELEPORTS");

@@ -6,6 +6,7 @@ import no2.worldthreader.WorldThreaderMod;
 public class ThreadHelper {
 
     public static void swapOnMultithreadTickStart(Thread mainThread, Thread worldThread, ThreadOwnedObject... threadExclusiveObjects) {
+        FaultInjection.maybeThrow("in-swap-start", worldThread.getName());
         for (ThreadOwnedObject object : threadExclusiveObjects) {
             if (mainThread == object.worldthreader$getOwningThread()) {
                 object.worldthreader$setOwningThread(worldThread);
@@ -16,6 +17,7 @@ public class ThreadHelper {
     }
 
     public static void swapOnMultithreadTickEnd(Thread mainThread, Thread worldThread, ThreadOwnedObject... threadExclusiveObjects) {
+        FaultInjection.maybeThrow("in-swap-end", worldThread.getName());
         for (ThreadOwnedObject object : threadExclusiveObjects) {
             if (worldThread == object.worldthreader$getOwningThread()) {
                 object.worldthreader$setOwningThread(mainThread);

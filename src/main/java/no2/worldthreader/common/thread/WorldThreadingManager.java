@@ -269,6 +269,7 @@ public class WorldThreadingManager {
 	}
 
 	public void releaseLevel() {
+		FaultInjection.maybeThrow("in-release-level", Thread.currentThread().getName());
 		if (!this.isWorldThread(Thread.currentThread())) {
 			throw new IllegalCallerException("Only level threads can release their level for other threads!");
 		}
@@ -276,6 +277,7 @@ public class WorldThreadingManager {
 	}
 
 	private void reacquireLevel() {
+		FaultInjection.maybeThrow("in-reacquire-level", Thread.currentThread().getName());
 		if (!this.isWorldThread(Thread.currentThread())) {
 			throw new IllegalCallerException("Only level threads can release reacquire their level after yielding!");
 		}
@@ -327,6 +329,7 @@ public class WorldThreadingManager {
 	 * After each safe point the threads will no longer access the other worlds until this function is called again.
 	 */
     public void waitForExclusiveWorldAccess(boolean noDebug) {
+		FaultInjection.maybeThrow("in-exclusive-access", Thread.currentThread().getName());
 		Thread currentThread = Thread.currentThread();
 		Thread thread = this.threadWithExclusiveWorldAccess.get();
 
