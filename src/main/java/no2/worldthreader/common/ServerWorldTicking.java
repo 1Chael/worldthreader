@@ -64,6 +64,7 @@ public class ServerWorldTicking {
 
             crashReason = "Exception ticking world";
             FaultInjection.maybeThrow("before-within-tick", serverLevel.dimension().identifier().toString());
+            FaultInjection.maybeHang("inject-hang", serverLevel.dimension().identifier().toString());
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.WORLD_TICK);
             worldThreadingManager.worldthreader$touch("WORLD_TICK");

@@ -1,0 +1,7 @@
+case=in-swap-start
+phase=in-swap-start
+predicted=UNKNOWN
+actual=HANG
+ready=1
+exitcode=n/a
+crash=crash-report-present

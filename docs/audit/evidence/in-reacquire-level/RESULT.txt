@@ -1,0 +1,7 @@
+case=in-reacquire-level
+phase=in-reacquire-level
+predicted=UNKNOWN
+actual=HANG
+ready=1
+exitcode=n/a
+crash=crash-report-present

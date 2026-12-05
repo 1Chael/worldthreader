@@ -1,0 +1,7 @@
+case=before-within-tick
+phase=before-within-tick
+predicted=UNKNOWN
+actual=CLEAN_EXIT
+ready=1
+exitcode=0
+crash=crash-report-present

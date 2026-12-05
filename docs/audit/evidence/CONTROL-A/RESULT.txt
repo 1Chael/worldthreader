@@ -1,0 +1,7 @@
+case=CONTROL-A
+phase=none
+predicted=CLEAN_EXIT
+actual=HANG
+ready=1
+exitcode=n/a
+crash=no-crash-report

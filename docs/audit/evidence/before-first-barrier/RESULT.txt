@@ -1,0 +1,7 @@
+case=before-first-barrier
+phase=before-first-barrier
+predicted=UNKNOWN
+actual=HANG
+ready=1
+exitcode=n/a
+crash=crash-report-present

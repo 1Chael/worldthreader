@@ -1,0 +1,11 @@
+case,predicted,actual,match,evidence_dir
+CONTROL-A,CLEAN_EXIT,HANG,no,docs/audit/evidence/CONTROL-A
+CONTROL-B,HANG,HANG,yes,docs/audit/evidence/CONTROL-B
+before-first-barrier,UNKNOWN,HANG,no,docs/audit/evidence/before-first-barrier
+before-within-tick,UNKNOWN,CLEAN_EXIT,no,docs/audit/evidence/before-within-tick
+between-within-tick-barriers,UNKNOWN,HANG,no,docs/audit/evidence/between-within-tick-barriers
+in-swap-start,UNKNOWN,HANG,no,docs/audit/evidence/in-swap-start
+in-swap-end,UNKNOWN,HANG,no,docs/audit/evidence/in-swap-end
+in-exclusive-access,UNKNOWN,HANG,no,docs/audit/evidence/in-exclusive-access
+in-release-level,UNKNOWN,HANG,no,docs/audit/evidence/in-release-level
+in-reacquire-level,UNKNOWN,HANG,no,docs/audit/evidence/in-reacquire-level

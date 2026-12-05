@@ -1,0 +1,7 @@
+case=in-exclusive-access
+phase=in-exclusive-access
+predicted=UNKNOWN
+actual=HANG
+ready=1
+exitcode=n/a
+crash=no-crash-report

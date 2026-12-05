@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class FaultInjection {
 
     public static final boolean ENABLED = Boolean.getBoolean("worldthreader.faultInjection.enabled");
+    public static final String HANG_PHASE = "inject-hang";
     public static final String PHASE = System.getProperty("worldthreader.faultInjection.phase", "");
     public static final String DIMENSION = System.getProperty("worldthreader.faultInjection.dimension", "");
     public static final boolean ONE_SHOT = Boolean.getBoolean("worldthreader.faultInjection.oneShot");
@@ -24,6 +25,15 @@ public final class FaultInjection {
      * Throws a {@code RuntimeException} at {@code phase} if injection is enabled and matches.
      * {@code location} is a stable tag; no gameplay effect when disabled.
      */
+    /** Test-only CONTROL-B: parks this thread forever (no game-state change; only if enabled + phase matches). */
+    public static void maybeHang(String phase, String location) {
+        if (!ENABLED) return;
+        if (!HANG_PHASE.equals(phase) && !PHASE.equals(phase)) return;
+        if (!DIMENSION.isEmpty() && !DIMENSION.equals(location)) return;
+        if (ONE_SHOT && !fired.compareAndSet(false, true)) return;
+        java.util.concurrent.locks.LockSupport.park();
+    }
+
     public static void maybeThrow(String phase, String location) {
         if (!ENABLED) return;
         if (!PHASE.isEmpty() && !PHASE.equals(phase)) return;
