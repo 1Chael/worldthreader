@@ -1,0 +1,2 @@
+Full source log retained outside git: /mnt/p5/Server/minecraft/rop_privilege/logs/latest.log
+Observed lines: 49235. Relevant original line ranges: startup 539-558; first stall 595-2386; first dump threads through 1934.

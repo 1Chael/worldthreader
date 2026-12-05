@@ -236,7 +236,7 @@ managers have independent flags and that no static `debug`/`DEBUG` field exists.
 
 ## Hang findings (H-01..H-14) — Step 4A bookkeeping
 
-Copied from `docs/audit/HANG_AUDIT.md`. **No hang is PROVEN yet**; tiers are
+Copied from `docs/audit/HANG_AUDIT.md`. **Most hangs remain not PROVEN; H-02a has a PROVEN real-server hang.** Real-server evidence: `docs/audit/evidence/real-freeze-rop/` + `ANALYSIS.md`; **PROVEN hang / STATIC mechanism / trigger mod UNVERIFIED.** Tiers are
 `PROVEN`/`STATIC`/`SUSPECTED`/`UNVERIFIED`. Hang class `DEADLOCK-POSSIBLE`/`LIVELOCK`/
 `STARVATION`/`UNBOUNDED-WAIT`/`SAFE`. No fixes applied. Concrete interleavings given. (R-05 etc.
 remain separate in `RISK_REGISTER.md`.) Ranking in `PROGRESS.md`.
@@ -253,7 +253,7 @@ remain separate in `RISK_REGISTER.md`.) Ranking in `PROGRESS.md`.
 - `Semaphore.acquireUninterruptibly(toAcquire)`; no `tryAcquire(timeout)`, no `try/finally`; reentrancy `if(thread==currentThread)return`; own level released first; `toAcquire=numberOfLevels()` minus reclaimable; release only at safe points via `tryGiveAwayExclusiveWorldAccess`. 
 - `handleCrash`/`terminate` `forceTermination` phasers but **not** `yieldingLevels`/`reacquireLevels`; `threadsRequestingExclusiveWorldAccess` not reset; `threadWithExclusiveWorldAccess`... `tryGiveAwayExclusiveWorldAccess` called by `delegateCrash`. 
 - `exclusive_world_access` injects `waitForExclusiveWorldAccess` into `getAllLevels/getLevel/overworld/getPackRepository/getCommandStorage/getCustomBossEvents/getFunctions`. 
-- **H-02a two-way cycle (SUSPECTED, not PROVEN):** A holds exclusive + waits for B; B `acquireUninterruptibly` blocked on permits; permits released only at safe points; if A doesn't reach a safe point while waiting for B, B can't proceed; B→A level permit; no global ordering. Code comment admits deadlock. 
+- **H-02a two-way cycle + non-world holder (PROVEN hang; trigger mod UNVERIFIED):** A holds exclusive + waits for B; B `acquireUninterruptibly` blocked on permits; permits released only at safe points; if A doesn't reach a safe point while waiting for B, B can't proceed; B→A level permit; no global ordering. Code comment admits deadlock. Real 26.2 `rop_privilege` log `docs/audit/evidence/real-freeze-rop/ANALYSIS.md`: idle `DefaultDispatcher-worker-5` holder; `threadsRequestingExclusiveWorldAccess=1`, `yieldingLevels=0`, `reacquireLevels=0`, `worldthreader_minecraft:overworld.reacquireLevel`, `withinTickBarrier registered=3 arrived=2`, `tickBarrier registered=4 arrived=1`, `findDeadlockedThreads=none`, no `handleCrash`. **STATIC mechanism.**
 - **H-02b handleCrash not releasing (STATIC):** threads parked in `yieldingLevels.acquireUninterruptibly`/`reacquireLevels.acquireUninterruptibly` are **not** woken by `forceTermination(Phaser)`; `handleCrash` doesn't `release` semaphores or reset `threadsRequesting…`. 
 - **Location:** `WorldThreadingManager.waitForExclusiveWorldAccess` ~265, `releaseLevel`~209, `reacquireLevel`~216, `tryGiveAwayExclusiveWorldAccess`, `handleCrash`~364, `terminate`~197, `mixin/exclusive_world_access/MinecraftServerMixin`, `fixes/entity_reference`, `CrossDimensionLookup`, `ensureExclusiveScoreboardAccess`. 
 - **R-14** (in `RISK_REGISTER.md`) covers `acquireUninterruptibly` no wakeup. 
