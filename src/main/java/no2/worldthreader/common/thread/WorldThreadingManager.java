@@ -42,6 +42,8 @@ public class WorldThreadingManager {
 	private final Phaser tickBarrier;
 	private final Phaser withinTickBarrier;
 	private final WorldThreadSet worldThreadSet;
+	private final java.util.Map<Thread, WorldThreadProgress> progressByThread = new java.util.concurrent.ConcurrentHashMap<>();
+	private volatile StallWatchdog watchdog;
 
 
 	private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
@@ -76,12 +78,72 @@ public class WorldThreadingManager {
 			Thread worldThread = new Thread(() -> ServerWorldTicking.runWorldThread(server, this, world, worldThreadOwned));
 			ThreadHelper.setWorldThreadName(worldThread, world);
 			this.worldThreadSet.register(worldThread, world.dimension(), worldThreadOwned);
+			this.progressByThread.put(worldThread, new WorldThreadProgress(worldThread));
 			this.tickBarrier.register();
 			this.withinTickBarrier.register();
 		}
 		// Start only after every registration above, so a world thread never observes a
 		// partially constructed thread set (R-01).
 		this.worldThreadSet.startAll();
+		// Low-overhead, report-only stall watchdog. No behavior change on a healthy server.
+		try {
+			java.nio.file.Path crashReports = this.server.getServerDirectory().resolve("crash-reports");
+			this.startWatchdog(15_000_000_000L, 1000L, crashReports);
+		} catch (Throwable ignored) {
+			// watchdog must never affect gameplay
+		}
+	}
+
+	/** Per-thread progress; no locks, no allocation. No-op on non-world threads. */
+	public void worldthreader$touch(String phase) {
+		WorldThreadProgress progress = this.progressByThread.get(Thread.currentThread());
+		if (progress != null) {
+			progress.touch(phase);
+		}
+	}
+
+	public void startWatchdog(long thresholdNanos, long pollMillis, java.nio.file.Path crashReportsDir) {
+		if (this.watchdog != null) {
+			return;
+		}
+		try {
+			java.nio.file.Files.createDirectories(crashReportsDir);
+		} catch (Exception ignored) {
+		}
+		this.watchdog = new StallWatchdog(this::watchdogSnapshot, (report) -> {
+			WorldThreaderMod.LOGGER.warn("Worldthreader stall watchdog:\n{}", report);
+			try {
+				java.nio.file.Path out = crashReportsDir.resolve("worldthreader-stall-" + System.currentTimeMillis() + ".txt");
+				java.nio.file.Files.writeString(out, report);
+			} catch (Exception ignored) {
+			}
+		}, thresholdNanos, pollMillis);
+		this.watchdog.start();
+	}
+
+	public void stopWatchdog() {
+		StallWatchdog w = this.watchdog;
+		if (w != null) {
+			w.stop();
+			this.watchdog = null;
+		}
+	}
+
+	private StallWatchdog.Snapshot watchdogSnapshot() {
+		return new StallWatchdog.Snapshot(
+				new java.util.ArrayList<>(this.progressByThread.values()),
+				phaserSnapshot("tickBarrier", this.tickBarrier),
+				phaserSnapshot("withinTickBarrier", this.withinTickBarrier),
+				new StallWatchdog.ExclusiveState(
+						String.valueOf(this.threadWithExclusiveWorldAccess.get()),
+						this.threadsRequestingExclusiveWorldAccess.get(),
+						this.yieldingLevels.availablePermits(),
+						this.reacquireLevels.availablePermits()));
+	}
+
+	private static StallWatchdog.BarrierState phaserSnapshot(String name, Phaser phaser) {
+		return new StallWatchdog.BarrierState(name, phaser.getPhase(), phaser.getRegisteredParties(),
+				phaser.getArrivedParties(), phaser.getUnarrivedParties(), phaser.isTerminated());
 	}
 
 	public int numberOfLevels() {
@@ -240,11 +302,13 @@ public class WorldThreadingManager {
 			this.releaseLevel();
 		}
         int phase = phaser.getPhase();
+		this.worldthreader$touch("barrier-arrive");
 		phaser.arrive();
 		int nextPhase = phaser.awaitAdvance(phase);
 		if (threadOwnsLevel) {
 			this.reacquireLevel();
 		}
+		this.worldthreader$touch("barrier-done");
 		return nextPhase;
 	}
 

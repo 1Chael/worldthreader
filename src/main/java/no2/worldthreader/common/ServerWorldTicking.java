@@ -63,16 +63,19 @@ public class ServerWorldTicking {
             crashReason = "Exception ticking world";
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.WORLD_TICK);
+            worldThreadingManager.worldthreader$touch("WORLD_TICK");
             serverLevel.tick(shouldKeepTicking);
 
             crashReason = "Exception receiving entities from other worlds";
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.RECEIVE_TELEPORTS);
+            worldThreadingManager.worldthreader$touch("RECEIVE_TELEPORTS");
             Collection<Entity> tickOnceMore = finishTeleportsToWorld(serverLevel);
 
             crashReason = "Exception ticking entities after arrival from other worlds";
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.TICK_AFTER_TELEPORT);
+            worldThreadingManager.worldthreader$touch("TICK_AFTER_TELEPORT");
             for (Entity entity : tickOnceMore) {
                 if (entity.level() instanceof ServerLevel entityLevel && entityLevel == serverLevel && entity.isAlive()) {
                     serverLevel.tickNonPassenger(entity);
@@ -82,12 +85,14 @@ public class ServerWorldTicking {
             crashReason = "Exception restoring entities that could not be teleported to another world";
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.RECOVER_FAILED_TELEPORTS);
+            worldThreadingManager.worldthreader$touch("RECOVER_FAILED_TELEPORTS");
             recoverFailedTeleports(serverLevel);
 
             crashReason = "Exception in server world thread";
             //Additional barrier here fixes the issue where one thread taking exclusive ownership during recoverFailedTeleports causes other threads crash due to ownership not being handed back before trying to give ownership to the main thread
             worldThreadingManager.withinTickBarrier();
             ((ServerWorldExtended) serverLevel).worldthreader$setTickPhase(WorldThreaderTickPhase.NONE);
+            worldThreadingManager.worldthreader$touch("NONE");
 
             profilerFiller.pop();
             profilerFiller.pop();
