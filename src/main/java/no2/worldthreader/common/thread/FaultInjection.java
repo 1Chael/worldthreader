@@ -27,18 +27,42 @@ public final class FaultInjection {
      */
     /** Test-only CONTROL-B: parks this thread forever (no game-state change; only if enabled + phase matches). */
     public static void maybeHang(String phase, String location) {
-        if (!ENABLED) return;
-        if (!HANG_PHASE.equals(phase) && !PHASE.equals(phase)) return;
-        if (!DIMENSION.isEmpty() && !DIMENSION.equals(location)) return;
-        if (ONE_SHOT && !fired.compareAndSet(false, true)) return;
+        // FIXED harness bug: park ONLY when the configured phase IS inject-hang; never because some other injection is enabled.
+        if (!shouldFire(phase, ENABLED, PHASE, DIMENSION, location, ONE_SHOT, HANG_PHASE)) return;
+        logFired(phase, location);
         java.util.concurrent.locks.LockSupport.park();
     }
 
     public static void maybeThrow(String phase, String location) {
-        if (!ENABLED) return;
-        if (!PHASE.isEmpty() && !PHASE.equals(phase)) return;
-        if (!DIMENSION.isEmpty() && !DIMENSION.equals(location)) return;
-        if (ONE_SHOT && !fired.compareAndSet(false, true)) return;
+        // exact match: a point fires ONLY if its own phase is the configured one.
+        if (!shouldFire(phase, ENABLED, PHASE, DIMENSION, location, ONE_SHOT, null)) return;
+        logFired(phase, location);
         throw new RuntimeException("Worldthreader fault injection: phase=" + phase + " location=" + location);
     }
+
+    /**
+     * Pure decision (testable; no production behavior). Returns true iff enabled AND phase matches
+     * configuredPhase EXACTLY AND (requireHangPhase==null || configuredPhase equals requireHangPhase)
+     * AND dimension matches (empty=any) AND one-shot not already consumed.
+     */
+    public static boolean shouldFire(String phase, boolean enabled, String configuredPhase,
+                                     String dimension, String location, boolean oneShot, String requireConfigured) {
+        if (!enabled) return false;
+        if (configuredPhase == null || !configuredPhase.equals(phase)) return false;   // EXACT match; no cross-firing
+        if (requireConfigured != null && !configuredPhase.equals(requireConfigured)) return false; // park only inject-hang
+        if (dimension != null && !dimension.isEmpty() && !dimension.equals(location)) return false;
+        if (oneShot && !fired.compareAndSet(false, true)) return false;
+        return true;
+    }
+
+    /** Test-only injection logging. */
+    public static void logFired(String phase, String location) {
+        try {
+            System.out.println("FAULT-INJECT fired phase=" + phase + " dim=" + location
+                    + " thread=" + Thread.currentThread().getName());
+        } catch (Throwable ignored) {}
+    }
+
+    /** Test-only production inertness check. */
+    public static boolean isEnabled() { return ENABLED; }
 }

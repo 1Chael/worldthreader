@@ -95,11 +95,23 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
             if (!((MinecraftServerExtended)(Object) server).worldthreader$isTickMultithreaded()) return;
             if (!WORLDTHREADER$externalSpawned.compareAndSet(false, true)) return; // oneShot
             final String which = phase.substring("external-exclusive".length());
+            // test-only injection logging (matches production harness contract)
+            try {
+                no2.worldthreader.common.thread.WorldThreadingManager wtm =
+                        ((MinecraftServerExtended)(Object) server).worldthreader$getThreadingManager();
+                boolean active = wtm != null;
+                boolean tickMulti = ((MinecraftServerExtended)(Object) server).worldthreader$isTickMultithreaded();
+                int worldThreads = wtm != null ? wtm.numberOfLevels() : -1;
+                System.out.println("FAULT-INJECT fired phase=" + phase + " dim=unknown thread=" + Thread.currentThread().getName());
+                System.out.println("FAULT-INJECT external-exclusive active=" + active + " isTickMultithreaded=" + tickMulti
+                        + " worldThreads=" + worldThreads + " target=" + (which.isEmpty() ? "getAllLevels" : which));
+            } catch (Throwable ignored) {}
             Thread t = new Thread(() -> {
                 try {
                     if (which.equals("getFunctions")) { server.getFunctions(); }
                     else if (which.equals("overworld")) { server.overworld(); }
                     else { server.getAllLevels(); }
+                    System.out.println("FAULT-INJECT external-exclusive returned thread=DefaultDispatcher-test");
                     // then idle forever, no safe point (real hang shape)
                     java.util.concurrent.locks.LockSupport.park();
                 } catch (Throwable ignored) {}
