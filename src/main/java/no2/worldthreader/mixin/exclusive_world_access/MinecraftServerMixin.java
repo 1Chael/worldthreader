@@ -91,6 +91,8 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
             if (!FaultInjection.ENABLED) return;
             String phase = FaultInjection.PHASE;
             if (phase == null || !phase.startsWith("external-exclusive")) return;
+            // only inject once multithreaded ticking is active (like the real post-Done hang; not constructor)
+            if (!((MinecraftServerExtended)(Object) server).worldthreader$isTickMultithreaded()) return;
             if (!WORLDTHREADER$externalSpawned.compareAndSet(false, true)) return; // oneShot
             final String which = phase.substring("external-exclusive".length());
             Thread t = new Thread(() -> {
