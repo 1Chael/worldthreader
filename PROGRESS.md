@@ -25,3 +25,6 @@ Tag 0.41.0-mc26.2 read. H1 stale player INFERRED; not reproduced; no red; no fix
 
 ## Startup NPE `a320c61`
 Confirmed constructor order; safe-publication fix; uncaught handler; red 10000; stress 20/20. Separate EC issue not started.
+
+## EC `/spawn` upstream route
+`UPSTREAM_ISSUE.md`, `WORLDTHREADER-FINDING.md`. CONFIRMED `PlayerData`, `PlayerList.respawn`, `PlayerListMixin`, WT swap; INFERRED stale. No WT/EC code. `active` start-time only. Vanilla `/tp` works. Rejoin workaround. Propose event parity; **STOP AND ASK**. User wants EC patch, but instructed no WT/EC code.
