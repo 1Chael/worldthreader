@@ -1,0 +1,75 @@
+[12:53:47] [Server thread/INFO]: Worldthreader startup report:
+=== Worldthreader startup compatibility report ===
+minecraft=26.2
+worldthreader=3.1.0
+active=true
+debug=true
+riskyMods=[C2ME, ScalableLux, VMP, Lithium, servercore, alternate-current, Ledger, antixray, Krypton, FerriteCore]
+loadedModCount=269
+riskyLoaded=[alternate-current (Alternate Current) 1.9.0, antixray (AntiXray) 1.4.16, c2me (Concurrent Chunk Management Engine) 0.4.2-alpha.0.52+26.2, c2me-base (Concurrent Chunk Management Engine (Base)) 0.4.2-alpha.0.52+26.2, c2me-fixes-chunkio-threading-issues (Concurrent Chunk Management Engine (Fixes/Chunk IO/Threading Issues)) 0.4.2-alpha.0.52+26.2, c2me-fixes-general-threading-issues (Concurrent Chunk Management Engine (Fixes/General/Threading Issues)) 0.4.2-alpha.0.52+26.2, c2me-fixes-worldgen-threading-issues (Concurrent Chunk Management Engine (Fixes/WorldGen/Threading Issues)) 0.4.2-alpha.0.52+26.2, c2me-fixes-worldgen-vanilla-bugs (Concurrent Chunk Management Engine (Fixes/WorldGen/Vanilla Bugs)) 0.4.2-alpha.0.52+26.2, c2me-notickvd (Concurrent Chunk Management Engine (No Tick View Distance)) 0.4.2-alpha.0.52+26.2, c2me-opts-allocs (Concurrent Chunk Management Engine (Optimizations/Memory Allocations)) 0.4.2-alpha.0.52+26.2, c2me-opts-chunkio (Concurrent Chunk Management Engine (Optimizations/Chunk IO)) 0.4.2-alpha.0.52+26.2, c2me-opts-dfc (Concurrent Chunk Management Engine (Optimizations/Density Function Compiler)) 0.4.2-alpha.0.52+26.2, c2me-opts-math (Concurrent Chunk Management Engine (Optimizations/Math)) 0.4.2-alpha.0.52+26.2, c2me-opts-natives-math (Concurrent Chunk Management Engine (Optimizations/Natives Math)) 0.4.2-alpha.0.52+26.2, c2me-opts-scheduling (Concurrent Chunk Management Engine (Optimizations/Scheduling)) 0.4.2-alpha.0.52+26.2, c2me-opts-worldgen-general (Concurrent Chunk Management Engine (Optimizations/General WorldGen)) 0.4.2-alpha.0.52+26.2, c2me-opts-worldgen-vanilla (Concurrent Chunk Management Engine (Optimizations/Vanilla WorldGen)) 0.4.2-alpha.0.52+26.2, c2me-rewrites-chunk-serializer (Concurrent Chunk Management Engine (Rewrites/Chunk Serializer)) 0.4.2-alpha.0.52+26.2, c2me-rewrites-chunk-system (Concurrent Chunk Management Engine (Rewrites/Chunk System)) 0.4.2-alpha.0.52+26.2, c2me-rewrites-chunkio (Concurrent Chunk Management Engine (Rewrites/Chunk IO)) 0.4.2-alpha.0.52+26.2, c2me-server-utils (Concurrent Chunk Management Engine (Server Utils)) 0.4.2-alpha.0.52+26.2, c2me-threading-lighting (Concurrent Chunk Management Engine (Threading/Lighting)) 0.4.2-alpha.0.52+26.2, ferritecore (FerriteCore) 9.0.0, krypton (Krypton) 0.3.1, ledger (Ledger) 1.3.23, lithium (Lithium) 0.25.1+mc26.2, scalablelux (ScalableLux) 0.2.1+fabric.2b08348, servercore (ServerCore) 1.5.19+26.2, vmp (Very Many Players) 0.2.0+beta.7.236+26.2]
+minecraftDependencyMismatch=[]
+worldthreaderMixinsDeclared=71
+[12:56:00] [DefaultDispatcher-worker-1/WARN]: Worldthreader Fix A: non-participant thread 'DefaultDispatcher-worker-1' called an injected exclusive getter; granting VANILLA non-exclusive access (it can never reach a release point; exclusive would leak). It sees state mid-tick. caller=knot//net.minecraft.server.MinecraftServer.handler$elf000$worldthreader$avoidParallelWorldAccess3(MinecraftServer.java:15966)
+    at java.base/java.lang.Thread.getStackTrace(Unknown Source)
+    at knot//net.minecraft.server.MinecraftServer.worldthreader$warnNonParticipant(MinecraftServer.java:15917)
+    at knot//net.minecraft.server.MinecraftServer.acquireSingleThreadedWorldAccess(MinecraftServer.java:15907)
+    at knot//net.minecraft.server.MinecraftServer.handler$elf000$worldthreader$avoidParallelWorldAccess3(MinecraftServer.java:15966)
+    at knot//net.minecraft.server.MinecraftServer.overworld(MinecraftServer.java)
+    at knot//com.github.quiltservertools.ledger.database.DatabaseManager.execute(DatabaseManager.kt:422)
+    at knot//com.github.quiltservertools.ledger.database.DatabaseManager.logActionBatch(DatabaseManager.kt:400)
+    at knot//com.github.quiltservertools.ledger.database.ActionQueueService.drainBatch(ActionQueueService.kt:41)
+    at knot//com.github.quiltservertools.ledger.database.ActionQueueService.access$drainBatch(ActionQueueService.kt:12)
+    at knot//com.github.quiltservertools.ledger.database.ActionQueueService$prepareNextBatch$2.invokeSuspend(ActionQueueService.kt:49)
+    at knot//kotlin.coroutines.jvm.internal.BaseContinuationImpl.resumeWith(ContinuationImpl.kt:34)
+    at knot//kotlinx.coroutines.DispatchedTask.run(DispatchedTask.kt:100)
+    at knot//kotlinx.coroutines.scheduling.CoroutineScheduler.runSafely(CoroutineScheduler.kt:586)
+    at knot//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.executeTask(CoroutineScheduler.kt:807)
+    at knot//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.runWorker(CoroutineScheduler.kt:717)
+    at knot//kotlinx.coroutines.scheduling.CoroutineScheduler$Worker.run(CoroutineScheduler.kt:704)
+[12:56:09] [Server thread/INFO]: [chael: Gamerule worldthreader:active is now set to: false]
+[12:56:09] [Server thread/INFO]: [STDERR]: java.util.ConcurrentModificationException: Async ticking server chunk manager
+[12:56:09] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerChunkCache.handler$zig001$c2me-fixes-general-threading-issues$onTick(ServerChunkCache.java:7187)
+[12:56:09] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerChunkCache.tick(ServerChunkCache.java)
+[12:56:09] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerLevel.tick(ServerLevel.java:394)
+[12:56:09] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.MinecraftServer.tickChildren(MinecraftServer.java:1137)
+[12:56:10] [Server thread/INFO]: [STDERR]: java.util.ConcurrentModificationException: Async entity unload
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ChunkMap.handler$zih000$c2me-fixes-general-threading-issues$preventAsyncEntityUnload(ChunkMap.java:12945)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ChunkMap.removeEntity(ChunkMap.java)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerChunkCache.removeEntity(ServerChunkCache.java:535)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerLevel$EntityCallbacks.onTrackingEnd(ServerLevel.java:1774)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerLevel$EntityCallbacks.onTrackingEnd(ServerLevel.java:1717)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.world.level.entity.PersistentEntitySectionManager.stopTracking(PersistentEntitySectionManager.java:224)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.world.level.entity.PersistentEntitySectionManager$Callback.onRemove(PersistentEntitySectionManager.java:115)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.world.entity.Entity.setRemoved(Entity.java:4184)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.world.entity.Entity.remove(Entity.java:492)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.world.entity.LivingEntity.remove(LivingEntity.java:753)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.world.entity.player.Player.remove(Player.java:1326)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.level.ServerLevel.removePlayerImmediately(ServerLevel.java:1052)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.players.PlayerList.remove(PlayerList.java:336)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerGamePacketListenerImpl.removePlayerFromWorld(ServerGamePacketListenerImpl.java:1568)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerGamePacketListenerImpl.onDisconnect$mixinextras$wrapped$315(ServerGamePacketListenerImpl.java:1557)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerGamePacketListenerImpl.mixinextras$bridge$onDisconnect$mixinextras$wrapped$315$316(ServerGamePacketListenerImpl.java)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerGamePacketListenerImpl.md8767dd$arcade-events-server$lambda$broadcastDisconnectEvents$0$1(ServerGamePacketListenerImpl.java:3513)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at java.base/jdk.internal.vm.ScopedValueContainer.runWithoutScope(Unknown Source)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at java.base/jdk.internal.vm.ScopedValueContainer.run(Unknown Source)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at java.base/java.lang.ScopedValue$Carrier.run(Unknown Source)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerGamePacketListenerImpl.wrapMethod$zdn000$arcade-events-server$broadcastDisconnectEvents(ServerGamePacketListenerImpl.java:3513)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerGamePacketListenerImpl.onDisconnect(ServerGamePacketListenerImpl.java)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.network.Connection.handleDisconnection(Connection.java:640)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.util.thread.BlockableEventLoop.executeBlocking(BlockableEventLoop.java:98)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerCommonPacketListenerImpl.disconnect(ServerCommonPacketListenerImpl.java:187)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.network.ServerCommonPacketListenerImpl.disconnect(ServerCommonPacketListenerImpl.java:181)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.players.PlayerList.removeAll(PlayerList.java:727)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.MinecraftServer.stopServer(MinecraftServer.java:678)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.dedicated.DedicatedServer.stopServer(DedicatedServer.java:705)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.MinecraftServer.runServer(MinecraftServer.java:814)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at knot//net.minecraft.server.MinecraftServer.lambda$spin$0(MinecraftServer.java:320)
+[12:56:10] [Server thread/INFO]: [STDERR]: 	at java.base/java.lang.Thread.run(Unknown Source)
+[12:56:10] [Server thread/ERROR]: Exception stopping the server
+java.util.ConcurrentModificationException: Async entity unload
+	at knot//net.minecraft.server.level.ChunkMap.handler$zih000$c2me-fixes-general-threading-issues$preventAsyncEntityUnload(ChunkMap.java:12945)
+	at knot//net.minecraft.server.level.ChunkMap.removeEntity(ChunkMap.java)
+	at knot//net.minecraft.server.level.ServerChunkCache.removeEntity(ServerChunkCache.java:535)
+	at knot//net.minecraft.server.level.ServerLevel$EntityCallbacks.onTrackingEnd(ServerLevel.java:1774)
+	at knot//net.minecraft.server.level.ServerLevel$EntityCallbacks.onTrackingEnd(ServerLevel.java:1717)
+	at knot//net.minecraft.world.level.entity.PersistentEntitySectionManager.stopTracking(PersistentEntitySectionManager.java:224)
