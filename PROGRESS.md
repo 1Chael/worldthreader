@@ -28,3 +28,6 @@ Confirmed constructor order; safe-publication fix; uncaught handler; red 10000; 
 
 ## EC `/spawn` upstream route
 `UPSTREAM_ISSUE.md`, `WORLDTHREADER-FINDING.md`. CONFIRMED `PlayerData`, `PlayerList.respawn`, `PlayerListMixin`, WT swap; INFERRED stale. No WT/EC code. `active` start-time only. Vanilla `/tp` works. Rejoin workaround. Propose event parity; **STOP AND ASK**. User wants EC patch, but instructed no WT/EC code.
+
+## Cheap ordering check
+CONFIRMED `PlayerList.respawn` `restoreFrom` + WT `PlayerListMixin` calls it; not confirmed skip/reorder. `CHEAP-CHECK.md`. No fix. Upstream issue route.
