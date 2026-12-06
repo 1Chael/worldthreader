@@ -1,0 +1,25 @@
+[14:28:47] [Server thread/WARN]: Can't keep up! Is the server overloaded? Running 9107ms or 182 ticks behind
+[14:28:47] [worldthreader_minecraft:overworld/ERROR]: Uncaught exception in thread "worldthreader_minecraft:overworld"
+java.lang.NullPointerException: Cannot invoke "no2.worldthreader.common.thread.ExclusiveAccess.exclusiveHolder()" because "this.exclusiveAccess" is nu
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.tryGiveAwayExclusiveWorldAccess(WorldThreadingManager.java:420)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.barrier(WorldThreadingManager.java:332)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.tickBarrier(WorldThreadingManager.java:292)
+	at knot//no2.worldthreader.common.ServerWorldTicking.runWorldThread(ServerWorldTicking.java:36)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.lambda$new$0(WorldThreadingManager.java:74)
+	at java.base/java.lang.Thread.run(Unknown Source)
+[14:28:47] [worldthreader_minecraft:the_nether/ERROR]: Uncaught exception in thread "worldthreader_minecraft:the_nether"
+java.lang.NullPointerException: Cannot invoke "no2.worldthreader.common.thread.ExclusiveAccess.exclusiveHolder()" because "this.exclusiveAccess" is nu
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.tryGiveAwayExclusiveWorldAccess(WorldThreadingManager.java:420)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.barrier(WorldThreadingManager.java:332)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.tickBarrier(WorldThreadingManager.java:292)
+	at knot//no2.worldthreader.common.ServerWorldTicking.runWorldThread(ServerWorldTicking.java:36)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.lambda$new$0(WorldThreadingManager.java:74)
+	at java.base/java.lang.Thread.run(Unknown Source)
+[14:28:47] [worldthreader_minecraft:the_end/ERROR]: Uncaught exception in thread "worldthreader_minecraft:the_end"
+java.lang.NullPointerException: Cannot invoke "no2.worldthreader.common.thread.ExclusiveAccess.exclusiveHolder()" because "this.exclusiveAccess" is nu
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.tryGiveAwayExclusiveWorldAccess(WorldThreadingManager.java:420)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.barrier(WorldThreadingManager.java:332)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.tickBarrier(WorldThreadingManager.java:292)
+	at knot//no2.worldthreader.common.ServerWorldTicking.runWorldThread(ServerWorldTicking.java:36)
+	at knot//no2.worldthreader.common.thread.WorldThreadingManager.lambda$new$0(WorldThreadingManager.java:74)
+	at java.base/java.lang.Thread.run(Unknown Source)
