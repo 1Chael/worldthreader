@@ -50,6 +50,9 @@ public final class WorldThreadSet {
         for (Thread thread : this.pending) {
             thread.start();
         }
+        // TEST-ONLY. No effect unless worldthreader.faultInjection.enabled + phase=slow-construct.
+        FaultInjection.maybeSleep("slow-construct", "WorldThreadSet.startAll",
+                Long.getLong("worldthreader.faultInjection.slowConstructMs", 50L));
     }
 
     public int size() {

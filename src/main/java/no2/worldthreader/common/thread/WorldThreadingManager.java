@@ -73,14 +73,27 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			ThreadOwnedObject[] worldThreadOwned = {((ThreadOwnedObject) world), (ThreadOwnedObject) world.getChunkSource()};
 			Thread worldThread = new Thread(() -> ServerWorldTicking.runWorldThread(server, this, world, worldThreadOwned));
 			ThreadHelper.setWorldThreadName(worldThread, world);
+			// A dead world thread must not leave the main thread parked in a barrier
+			// until the watchdog fires. Report + drive existing crash path immediately.
+			worldThread.setUncaughtExceptionHandler((t, e) -> {
+				try {
+					WorldThreaderMod.LOGGER.error("Worldthreader world thread '{}' died", t.getName(), e);
+				} catch (Throwable ignored) {}
+				try {
+					this.handleCrash(net.minecraft.CrashReport.forThrowable(e, "Worldthreader world thread died: " + t.getName()));
+				} catch (Throwable ignored) {
+					// crash path must not throw from an uncaught handler
+				}
+			});
 			this.worldThreadSet.register(worldThread, world.dimension(), worldThreadOwned);
 			this.progressByThread.put(worldThread, new WorldThreadProgress(worldThread));
 			this.tickBarrier.register();
 			this.withinTickBarrier.register();
 		}
-		// Start only after every registration above, so a world thread never observes a
-		// partially constructed thread set (R-01).
-		this.worldThreadSet.startAll();
+		// Safe publication (R-01 + startup NPE fix): assign EVERY field a world
+		// thread can read, including `exclusiveAccess`, BEFORE starting any thread.
+		// `this` escapes into ExclusiveAccess.Ownership here, but ExclusiveAccess
+		// does not call back during construction, and no thread is started yet.
 		this.exclusiveAccess = new ExclusiveAccess(
 				this::numberOfLevels, this::isWorldThread, this::isParticipant, this);
 		// Low-overhead, report-only stall watchdog. No behavior change on a healthy server.
@@ -90,6 +103,10 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		} catch (Throwable ignored) {
 			// watchdog must never affect gameplay
 		}
+		// Start only after every registration AND every field assignment above,
+		// so a world thread never observes a partially constructed manager (R-01).
+		// `startAll()` is the LAST statement of the constructor (safe-publication point).
+		this.worldThreadSet.startAll();
 	}
 
 	/** Per-thread progress; no locks, no allocation. No-op on non-world threads. */

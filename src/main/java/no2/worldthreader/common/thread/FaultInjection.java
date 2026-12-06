@@ -33,6 +33,13 @@ public final class FaultInjection {
         java.util.concurrent.locks.LockSupport.park();
     }
 
+    /** Test-only: sleep after startAll before constructor completes (slow-construct). No production effect. */
+    public static void maybeSleep(String phase, String location, long millis) {
+        if (!shouldFire(phase, ENABLED, PHASE, DIMENSION, location, ONE_SHOT, null)) return;
+        logFired(phase, location);
+        try { Thread.sleep(Math.max(0, millis)); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
     public static void maybeThrow(String phase, String location) {
         // exact match: a point fires ONLY if its own phase is the configured one.
         if (!shouldFire(phase, ENABLED, PHASE, DIMENSION, location, ONE_SHOT, null)) return;

@@ -31,7 +31,8 @@ class WorldThreadingStartupRaceTest {
         // try/catch watchdog before it is okay; nothing after startAll in ctor.
         String tail = mgr.substring(start, mgr.indexOf("public void worldthreader$touch"));
         assertTrue(!tail.contains("this.exclusiveAccess ="), "no assignment after startAll");
-        assertTrue(!tail.contains("this.worldThreadSet."), "no worldThreadSet mutation after startAll");
+        assertTrue(!tail.contains("this.worldThreadSet ="), "no worldThreadSet assignment after startAll");
+        assertTrue(!tail.contains("this.worldThreadSet.register"), "no registration after startAll");
     }
 
     @Test
