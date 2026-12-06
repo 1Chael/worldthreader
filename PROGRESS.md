@@ -15,3 +15,7 @@ Red test `ActiveStartOnlyTest`. Commit. Implement latch.
 build 43/0; jcstress OK; smoke OK. `REPORT.md`. 
 ## Probe
 `scripts/toggle-ignored-probe.sh`; **not run**; no live claims.
+
+
+## Essential Commands dimension change
+Evidence `docs/audit/evidence/essential-commands-dimension/`. `ANALYSIS.md`. No code changed; no root cause proven. Need latest.log + live repro.
