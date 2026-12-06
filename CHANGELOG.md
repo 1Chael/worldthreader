@@ -4,6 +4,15 @@ Please report any issues you encounter to the [issue tracker of worldthreader](h
 
 ## Changes
 - Update to 26.2
+- **`worldthreader:active` is now start-time only.** It is read once at server
+  start and fixed for that server's lifetime. Changing it at runtime does not
+  switch modes. It takes effect after restart. Runtime `/gamerule
+  worldthreader:active ...` emits one log line (`worldthreader:active changed to
+  X; takes effect after restart; running as Y`) + player chat; nothing else
+  changes. Existing worlds saved `active=false` start single-threaded. 
+  No new `worldthreader.json`. No Fix A/B change. `terminate` stays for shutdown,
+  crash, level add/remove. Startup report prints `effectiveMode` and
+  `savedGameruleDiffers`.
 
 ## Fix B + Fix A (exclusive-access hang hardening; Minecraft 26.2 / Worldthreader 3.1.0)
 

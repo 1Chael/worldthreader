@@ -23,3 +23,20 @@ Rules:
 - Any reproduction must record exact mod version, Fabric Loader version, Fabric API version,
   world seed, and the full stack trace.
 - Classification: our bug / their bug / inherent conflict. Fix ours; report the rest upstream.
+
+
+## Worldthreader `active` start-time + C2ME/Ledger evidence
+
+- `worldthreader:active` is start-time only; runtime toggle no longer switches
+  modes. To disable Worldthreader set `active=false` and restart. No new startup
+  config. 
+- **Ledger** triggers Worldthreader Fix A warning on a real server:
+  `DefaultDispatcher-worker-1` non-participant -> vanilla non-exclusive;
+  `DatabaseManager` calls `MinecraftServer.overworld`; can see mid-tick. **Not
+  fixed here; Fix A/B untouched.** 
+- **C2ME + Ledger + Arcade real crash** `crash-2026-12-06_12.56.09`: user
+  runtime `worldthreader:active=false` led to `ConcurrentModificationException`
+  (`c2me-fixes-general-threading-issues` `Async ticking server chunk manager` /
+  `Async entity unload`). **Cause tier: INFERRED, not verified.** Making active
+  start-time only does not prove C2ME compatibility. 
+- Evidence `docs/audit/evidence/real-crash-active-false/`. 
