@@ -22,3 +22,6 @@ Evidence `docs/audit/evidence/essential-commands-dimension/`. `ANALYSIS.md`. No 
 
 ## EC source read
 Tag 0.41.0-mc26.2 read. H1 stale player INFERRED; not reproduced; no red; no fix.
+
+## Startup NPE `a320c61`
+Confirmed constructor order; safe-publication fix; uncaught handler; red 10000; stress 20/20. Separate EC issue not started.
