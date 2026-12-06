@@ -28,9 +28,10 @@ class ActiveFalseProofTest {
     @Test
     void activeFalse_means_noWorldThreadingManager_noWorldThreads_vanilla() throws IOException {
         String serverMixin = Files.readString(Path.of("src/main/java/no2/worldthreader/mixin/core/MinecraftServerMixin.java"));
-        // construction gated on ACTIVE; active=false -> worldthreadingManager = null
-        assertTrue(serverMixin.contains("if (this.getGameRules().get(ModGameRules.ACTIVE))"));
+        // construction gated on latched start-time mode; active=false -> worldthreadingManager = null
+        assertTrue(serverMixin.contains("if (this.worldthreader$activeAtStart())"));
         assertTrue(serverMixin.contains("this.worldThreadingManager = null;"));
+        assertFalse(serverMixin.contains("this.getGameRules().get(ModGameRules.ACTIVE) == (this.worldThreadingManager == null)"));
         // no world threads started: WorldThreadingManager (which registers/starts world threads) is never constructed
         assertTrue(serverMixin.contains("new WorldThreadingManager"), "world threads only start inside WorldThreadingManager");
         // isTickMultithreaded requires non-null manager
