@@ -9,3 +9,9 @@ txt` + `log-extracts.txt`. **Feasible:** `ACTIVE` readable first `tickChildren`;
 
 ## Next
 Red test `ActiveStartOnlyTest`. Commit. Implement latch. 
+
+
+## Verification
+build 43/0; jcstress OK; smoke OK. `REPORT.md`. 
+## Probe
+`scripts/toggle-ignored-probe.sh`; **not run**; no live claims.
