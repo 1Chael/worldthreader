@@ -156,3 +156,137 @@ pass. Real EC jar preferred; fake player mimic fallback.
 Live reproduction not run; no failed `/spawn` log excerpt; no `jcmd`; vanilla
 `/tp`, `/respawn`, `/spreadplayers`, `/execute in`, portals, bed/anchor respawn,
 `/spawn`, `/warp`, `/home` not tested. 
+
+---
+
+# Source read (tag `0.41.0-mc26.2`, commit `2921bd4cf0225c125e71c94152a77ed4d6319757`)
+
+Source cloned `/mnt/p5/pwr-external/Essential-Commands`. No code patch.
+
+## `PlayerTeleporter.requestTeleport` (CONFIRMED)
+
+`PlayerTeleporter.java`:
+- L44-58 `requestTeleport(PlayerData,...)`; L49 `ServerPlayer player =
+  queuedTeleport.getPlayerData().getPlayer()`; `playerHasTpRulesBypass`;
+  `CONFIG.TELEPORT_DELAY_TICKS <= 0` immediate `teleport(...)`, else
+  `TeleportManager.queueTeleport`. 
+- L60-62 `requestTeleport(ServerPlayer,...)` gets `PlayerData.access(player)`.
+- `PlayerData.access` L589-591 `((ServerPlayerEntityAccess) player).ec$getPlayerData`.
+- `PlayerData.accessFromContextOrThrow` L593-597 `context.getSource().getPlayerOrException`.
+- `/spawn`/`/warp`/`/home` `PlayerTeleporter.requestTeleport`. 
+- `teleport` L69-83 `PlayerData.getPlayer`; `ALLOW_TELEPORT_BETWEEN_DIMENSIONS`;
+  `dest.dim() != player.level().dimension()`; `execTeleport`. 
+- `execTeleport` L92-111 `playerEntity.level().getServer`; `getLevel(dest.dim())`;
+  NPE; `teleportTo(ServerLevel,...)`; `sendTeleportMessage(playerEntity,...)`; 
+  `TELEPORT_FOLLOWERS`. 
+- `sendTeleportMessage` L207-219 `playerAccess.ec$getPlayerData().sendMessage`. 
+
+**NOTE (CONFIRMED code, INFERRED effect):** `dest.dim() != player.level().dimension()`
+uses reference `!=`, not `equals`. `ResourceKey` canonicalization not proven. But
+`ALLOW_TELEPORT_BETWEEN_DIMENSIONS` default **true**
+(`EssentialCommandsConfig.java` L82), so this check is normally skipped. 
+
+**NOTE:** `playerEntity.teleportTo(...)` return value ignored; `sendTeleportMessage`
+receives original `playerEntity`, not a possible swapped `ServerPlayer` return.
+But `PlayerData` update `onRespawnPlayer`/`onTeleportBetweenWorlds`. No proof
+message/swapped instance is why `/spawn` stops. 
+
+## `TeleportManager.tick` (CONFIRMED)
+
+`TeleportManager.java`:
+- `queuedTeleportMap = ConcurrentHashMap<UUID,QueuedTeleport>`.
+- `init` `PlayerDataManager.TICK_EVENT.register(... instance.tick(server))`.
+- `PlayerDataManager.init` `ServerTickEvents.END_SERVER_TICK` `tick(server)`.
+- `PlayerDataManager.tick` `END_SERVER_TICK` `server.overworld().updateSleepingPlayerList`;
+  `TICK_EVENT`; `onTickEnd`. 
+- `scheduleTask` `nextTickTasks.add`; `synchronized(nextTickTasks)`; `snapshot`, clear,
+  run; then `TICK_EVENT`. `scheduleTask` id avoids duplicates. 
+- `tick` `queuedTeleport.tick`, `TELEPORT_INTERRUPT_ON_MOVE` (default **false**;
+  `EssentialCommandsConfig.java` L80), `hasMovedThisTick`, `initialPosition`
+  distance `maxMove`, `remove`, `PlayerTeleporter.teleport`; `ticksRemaining<0`.
+- `onPlayerDamaged` `TELEPORT_INTERRUPT_ON_DAMAGED`, `ec$endQueuedTeleport`,
+  `queuedTeleportMap.remove`, `ec$getQueuedTeleport`. 
+- `queueTeleport` `ConcurrentHashMap.put(UUID,...)`, `ec$setQueuedTeleport`,
+  `sendMessage`. 
+- `QueuedTeleport` `PlayerData` not `ServerPlayer`; `initialPosition`;
+  `complete()` `playerData.getPlayer` `ec$endQueuedTeleport`. 
+- `TELEPORT_DELAY` default **0.0**, `TELEPORT_DELAY_TICKS=0`. Default `/spawn`
+  immediate. 
+
+## `PlayerData` (CONFIRMED)
+
+`PlayerData.java` `private ServerPlayer player`; `getPlayer`; `updatePlayerEntity`
+sets `this.player`, `setFlight`. `hasMovedThisTick`, `lastTickPos`, `onTickEnd`.
+`PlayerDataManager.handlePlayerDataRespawnSync` update old+new + profile. 
+`ServerPlayerMixin.ec$playerData`; `ec$getPlayerData`; `ec$setPlayerData`. 
+`PlayerDataManager.scheduleTask` `nextTickTasks`. 
+
+## Essential mixin injection (CONFIRMED)
+
+`ServerPlayerMixin`:
+- `onTeleportBetweenWorlds` `teleport(TeleportTransition)` `@At INVOKE
+  PlayerList.sendAllPlayerInfo`, `PlayerData.updatePlayerEntity(this)`. 
+- `onWorldChanged` `triggerDimensionChangeTriggers` RETURN; `scheduleTask` abilities.
+- `onRespawn...` `PlayerListMixin`. 
+`PlayerListMixin`:
+- `onRespawnPlayer` `PlayerList.respawn` `@At INVOKE ServerPlayer.restoreFrom`;
+  `handlePlayerDataRespawnSync(old,new)`.
+- `onRespawnPlayer_forRespawnLocationOverwrite`, `onRespawnPlayer_afterSetPosition`. 
+**`onTeleportBetweenWorlds` injection point `sendAllPlayerInfo` is before/inside
+vanilla; Worldthreader `convertSelfToTeleportedEntityInfo` cancellable can bypass
+it; `onRespawnPlayer` still on `PlayerList.respawn`.** Not proof PlayerData stale.
+
+## Vanilla vs Worldthreader instance semantics (CONFIRMED)
+
+Vanilla `ServerPlayer.teleport(TeleportTransition)` `26.2` bytecode: `aload_0`;
+`unsetRemoved`; `setServerLevel(newLevel)`; `addDuringTeleport(this)`;
+`triggerDimensionChangeTriggers`; `sendAllPlayerInfo(this)`. **Same `ServerPlayer`
+object.** No `new ServerPlayer` in `ServerPlayer.teleport`. `PlayerList.respawn`
+is separate respawn path, creates `new ServerPlayer` + `restoreFrom`. 
+
+Worldthreader `dimension_change.instance_swap` adds `ServerPlayer` swap:
+`instance_swap.ServerPlayerMixin.swapPlayerWithNewInstance` uses
+`ServerPlayerInstanceSwapper.worldthreader$swapRemovedPlayerWithNewCopy`;
+`PlayerListMixin.worldthreader$swapRemovedPlayerWithNewCopy` `PlayerList.respawn`
+`newLevel`; `new ServerPlayer`; `useNewPlayer...`; `finally PLAYER_SWAP_4_LEVEL
+.remove`. **Not vanilla same-object `ServerPlayer.teleport`.** 
+`dimension_change.departure.ServerPlayerMixin.convertSelf...` cancels before
+vanilla rest, queues `TeleportedEntityInfo`; `instance_swap` later on destination
+`nonPassengerArriveInWorld`. 
+
+`PLAYER_SWAP_4_LEVEL` `ThreadLocal`, `try/finally`. `ThreadLocals`. 
+
+## Ranked hypotheses (source only; not reproduced)
+
+**H1 stale `ServerPlayer`** — **mechanism CONFIRMED**, effect INFERRED. Vanilla
+same object; Worldthreader new `ServerPlayer`. `PlayerData` update on respawn +
+onTeleport + commands `PlayerDataManager`. `QueuedTeleport` holds `PlayerData`
+not `ServerPlayer`; UUID keyed. But EC `ecQueuedTeleport` on old `ServerPlayer`
+not explicitly copied by Worldthreader; `complete()` uses `PlayerData.getPlayer`
+and `queuedTeleportMap` removes. Not proven `/spawn` no-op. **Top hypothesis.**
+
+**H2 main-thread tick mutates player owned by world thread** — **CONFIRMED event
+timing; Worldthreader effect INFERRED.** `TeleportManager.tick` `END_SERVER_TICK`
+main; `scheduleTask`. Worldthreader `multiThreadWorldLoop` `isMultiThreadedPhase`
+set true during `tickChildren`, `finally false`; `END_SERVER_TICK` after. 
+`isWrongThreadForWorld` returns false when not multi-threaded. But Worldthreader
+swap on destination thread; Fix A `DefaultDispatcher-worker-1` not EC. Need
+`jcmd`. Not `convertSelf` on EC call proven. 
+
+**H3 cancellation/validation** — **CONFIRMED source; cause INFERRED.** 
+`onTeleportBetweenWorlds` `PlayerData.update`, not cancel; `onWorldChanged`
+schedule; `PlayerList`; no `/spawn` `PlayerData` cancel. `teleport.interrupted.
+moved/damage`; `TELEPORT_INTERRUPT_ON_MOVE=false`; `TELEPORT_INTERRUPT_ON_DAMAGED`
+default UNVERIFIED; `hasMovedThisTick`; `initialPosition`. `convertSelf` could
+bypass `onTeleportBetweenWorlds`. `onPlayerDamaged`. `AFK`. Not proven. 
+
+**H4 `level()`/target `ServerLevel`** — **CONFIRMED calls; live UNVERIFIED.** 
+`player.level()`, `MinecraftServer.getLevel(dest.dim)`; `!=` `ResourceKey`; 
+Worldthreader `setServerLevel`, `isRecoveringTeleports` `getDimensionOrRecover`
+null `ordinal=1`. `PlayerData` `player.level`. `getPlayerList`. No exception in
+user report. Not proven. 
+
+## No fix
+
+No Worldthreader patch. No Essential Commands patch. No `PlayerData` resolve-by
+UUID change. No `!=`→`equals`. No lock. No exclusive. No vanilla-visible change.

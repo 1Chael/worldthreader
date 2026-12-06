@@ -52,3 +52,27 @@ delta; no `smoke` delta in this task.
 - vanilla `/tp` and other commands not tested. 
 - `PlayerData.player`, `queuedTeleport`, `scheduledTasks`, `PLAYER_SWAP_4_LEVEL`,
   `failedTeleports`, `PlayerList` nulls not measured live. 
+
+## Source read tag
+
+`Essential-Commands` tag `0.41.0-mc26.2`, commit `2921bd4cf...`. `PlayerTele
+porter`, `TeleportManager`, `QueuedTeleport`, `PlayerData`, `PlayerDataManager`,
+`ServerPlayerMixin`, `PlayerListMixin`, configs. `ANALYSIS.md`. 
+
+## Same-class check
+
+| Path | Source/tier | After-dimension status |
+|---|---|---|
+| `/tp` | vanilla `TeleportCommand.teleportToPos` `Entity.teleportTo(ServerLevel,...)`; `teleportToEntity`; not EC | **UNVERIFIED live**; not shown to break in user report. Vanilla same `ServerPlayer`; Worldthreader hooks `ServerPlayer.teleport`. |
+| `/spreadplayers` | `SpreadPlayersCommand`, target `ServerLevel`, teleport; not EC | **UNVERIFIED live.** Same `ServerPlayer.teleport` class. |
+| `/respawn` / bed / anchor respawn | `PlayerList.respawn` creates **new `ServerPlayer`**; `restoreFrom`; `ServerPlayer.findRespawnPosition...`; `missingRespawnBlock` | **UNVERIFIED live**; `PlayerList` hooks; `PlayerDataManager` update. `RESPAWN` separate from dimension `ServerPlayer.teleport`. `/respawn` stale `PlayerData` not proven. |
+| portals | `ServerPlayer.teleport(TeleportTransition)`, portal `TeleportTransition`, `PlayerList` | Worldthreader built-in `dimension_change` tests `nether_portal`. **Live portal matrix UNVERIFIED**; user portals. |
+| `/execute in` | vanilla `execute in ... run tp`; `CommandSourceStack`; `/tp` path | Worldthreader comments `execute in ... tp`; `instance_swap`. **UNVERIFIED live.** |
+| Ledger | `com.github.quiltservertools.ledger` stores `ServerPlayer` references; `DatabaseManager` `MinecraftServer.overworld`; `ActionQueueService`; **Fix A non-participant warning** in real log | **UNVERIFIED effect on `/spawn`; real Fix A triggered.** Not patch Fix A. `ledger-1.3.23.jar`. |
+| Arcade events | stack `arcade-events-server`, `ServerGamePacketListenerImpl` wraps `onDisconnect`, `PlayerRespawnCallback`, `broadcastDisconnectEvents` | **UNVERIFIED effect; not in `mods` dir found; real previous stack.** No patch. |
+
+## No fix
+
+No Worldthreader `PlayerList.respawn` preserve-identity change. No vanilla-
+visible dimension-change change. No patch EC. No `!=`→`equals`. No `PlayerData`
+resolve-by-UUID. No `PLAYER_SWAP_4_LEVEL` changes. 

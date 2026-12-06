@@ -19,3 +19,6 @@ build 43/0; jcstress OK; smoke OK. `REPORT.md`.
 
 ## Essential Commands dimension change
 Evidence `docs/audit/evidence/essential-commands-dimension/`. `ANALYSIS.md`. No code changed; no root cause proven. Need latest.log + live repro.
+
+## EC source read
+Tag 0.41.0-mc26.2 read. H1 stale player INFERRED; not reproduced; no red; no fix.
