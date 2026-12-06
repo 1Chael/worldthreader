@@ -41,8 +41,9 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 	@Unique
 	private Boolean activeAtStart;
 
+	@Override
 	@Unique
-	private boolean worldthreader$activeAtStart() {
+	public boolean worldthreader$activeAtStart() {
 		if (this.activeAtStart == null) {
 			this.activeAtStart = this.getGameRules().get(ModGameRules.ACTIVE);
 		}

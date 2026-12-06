@@ -43,7 +43,15 @@ public final class StartupCompatReport {
             sb.append("=== Worldthreader startup compatibility report ===\n");
             sb.append("minecraft=").append(mcVersion).append('\n');
             sb.append("worldthreader=").append(wtVersion).append('\n');
-            sb.append("active=").append(active(server)).append('\n');
+            boolean effective = active(server);
+            boolean saved = savedActive(server);
+            sb.append("active=").append(effective).append('\n');
+            sb.append("effectiveMode=").append(effective).append('\n');
+            sb.append("savedGameruleDiffers=").append(effective != saved).append('\n');
+            if (effective != saved) {
+                sb.append("note=saved worldthreader:active differs from effective start-time mode; effective wins, restart to apply\n");
+            }
+            sb.append("activeSemantics=worldthreader:active read once at server start; runtime changes take effect after restart\n");
             sb.append("debug=").append(debug(server)).append('\n');
 
             // Risky mods
@@ -110,6 +118,15 @@ public final class StartupCompatReport {
     }
 
     private static boolean active(MinecraftServer server) {
+        try {
+            if (server instanceof no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended ext) {
+                return ext.worldthreader$activeAtStart();
+            }
+            return server.getGameRules().get(no2.worldthreader.init.ModGameRules.ACTIVE);
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private static boolean savedActive(MinecraftServer server) {
         try { return server.getGameRules().get(no2.worldthreader.init.ModGameRules.ACTIVE); } catch (Throwable ignored) { return false; }
     }
 
