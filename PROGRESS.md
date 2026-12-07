@@ -45,3 +45,5 @@ No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getL
 - debug metrics: barrier wait, exclusive hold, per-dim tick; once/min debug; atomic; no per-tick.
 
 - `worldthreader:bounded_wait_seconds` default60; barrier + exclusive tryAcquire timeout; watchdog + handleCrash; no silent.
+
+- verify: build + jcstress + smoke + startup20 + CONTROL-A + between-within-tick-barriers PASS.
