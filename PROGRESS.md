@@ -34,3 +34,6 @@ CONFIRMED `PlayerList.respawn` `restoreFrom` + WT `PlayerListMixin` calls it; no
 
 ## EC `+wt1` local patch
 No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getLivePlayer` UUID + refresh; PlayerTeleporter/TeleportManager/QueuedTeleport/PlayerData.onTickEnd; offline cancel; `+wt1`. Build green. `/spawn`,`/warp` partial live; `/home` not verified. No push.
+
+## DimThreads analysis continued
+71-row mixin inventory generated; proposal doc; comparison complete; analysis only.
