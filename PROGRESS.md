@@ -31,3 +31,6 @@ Confirmed constructor order; safe-publication fix; uncaught handler; red 10000; 
 
 ## Cheap ordering check
 CONFIRMED `PlayerList.respawn` `restoreFrom` + WT `PlayerListMixin` calls it; not confirmed skip/reorder. `CHEAP-CHECK.md`. No fix. Upstream issue route.
+
+## EC `+wt1` local patch
+No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getLivePlayer` UUID + refresh; PlayerTeleporter/TeleportManager/QueuedTeleport/PlayerData.onTickEnd; offline cancel; `+wt1`. Build green. `/spawn`,`/warp` partial live; `/home` not verified. No push.

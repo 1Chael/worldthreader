@@ -18,3 +18,5 @@
 - WT `WorldThreadingManager` `worldThreadSet` + `ExclusiveAccess.Ownership`; `instance_swap.ServerPlayerMixin` `swapPlayerWithNewInstance`; `instance_swap.PlayerListMixin.worldthreader$swapRemovedPlayerWithNewCopy` `PlayerList.respawn`; `departure.ServerPlayerMixin.convertSelf...` `cir.setReturnValue(null)`. 
 
 **Question for EC:** refresh `PlayerData.player` and queued teleports on dimension-change/new `ServerPlayer`; skip stale/removed `this`; use `PlayerList` live player by UUID; hook `AFTER_RESPAWN`/`AFTER_PLAYER_CHANGE_LEVEL`. **No claim of exact failure.**
+
+**Patched fork (local, not posted):** `/mnt/p5/pwr-external/Essential-Commands`, branch `fix/stale-player-after-dimension-change`. Patched jar `/mnt/p5/pwr-external/Essential-Commands/build/libs/essential_commands-0.41.0-mc26.2+wt1.jar`. Patch `/mnt/p5/pwr-external/Essential-Commands/build/libs/essential-commands-wt1.patch`. PR `/mnt/p5/pwr-external/Essential-Commands/build/libs/PR.md`.
