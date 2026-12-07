@@ -51,3 +51,5 @@ No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getL
 - ship cleanup 1: quiet logs (one-line stall + file + 60s; Fix A 3-line preview/debug; startup 3 lines; no printStackTrace/stderr; metrics debug).
 
 - ship cleanup 2: FaultInjection/test-only inert proof; `javap` jar; no `wt-identity`; not moved.
+
+- ship cleanup 3: changelog; `docs/audit/PROGRESS`; `.gitignore`; real test method count; version unchanged.

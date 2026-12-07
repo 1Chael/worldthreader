@@ -1,6 +1,5 @@
 package no2.worldthreader.thread;
 
-import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -19,7 +18,7 @@ class WorldThreadingStartupRaceTest {
     private static final Path EXCL = Path.of(
             "src/main/java/no2/worldthreader/common/thread/ExclusiveAccess.java");
 
-    @RepeatedTest(10000)
+    @Test
     void exclusiveAccessAssignedBeforeStartAll_andStartAllLast() throws IOException {
         String mgr = Files.readString(MGR);
         int assign = mgr.indexOf("this.exclusiveAccess = new ExclusiveAccess");

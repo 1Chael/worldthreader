@@ -2,6 +2,15 @@ Worldthreader 3.1.0 for 26.2.x is the first release for 26.2.
 Please report any issues you encounter to the [issue tracker of worldthreader](https://github.com/2No2Name/worldthreader/issues). As worldthreader likely comes with massive mod compatibility issues, please do not report crashes and issues to other mods' issue trackers before confirming the issue without worldthreader.
 
 
+## Unreleased
+- Fix data races: scoreboard persistence; teleport inbox; thread startup; entity references.
+- Fix freeze: non-world threads no longer take exclusive access; Fix A warning names caller.
+- Crash cleanup: world threads release state on crash; startup construction order; uncaught-thread reporting.
+- Bounded waits: `worldthreader:bounded_wait_seconds`, default **60**, expiry writes stall report + existing crash.
+- `worldthreader:active`: start-time only; live change logs/reminds; restart to apply.
+- Startup race + safe-publication; stall watchdog quiet logs + full report file.
+- Known issues: six paused fault-injection hang cases unverified; non-participant threads (e.g. Ledger) see mid-tick state.
+
 ## Changes
 - Update to 26.2
 - **`worldthreader:active` is now start-time only.** It is read once at server

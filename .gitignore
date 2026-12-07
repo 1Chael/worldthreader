@@ -123,3 +123,18 @@ remappedSrc/**
 src/test/**
 !src/test/**
 logs/**
+
+# Build outputs / generated
+build/
+.gradle/
+bin/
+out/
+docs/benchmarks/raw*/
+*.jfr
+
+# New dumps (already-committed historical evidence is not removed)
+*.sparkprofile
+*.hprof
+*.dump
+crash-reports/
+worldthreader-stall-*.txt
