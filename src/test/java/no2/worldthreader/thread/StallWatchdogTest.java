@@ -5,6 +5,7 @@ import no2.worldthreader.common.thread.WorldThreadProgress;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -35,6 +36,17 @@ class StallWatchdogTest {
         assertTrue(report.contains("exclusive world access"), report);
         assertTrue(report.contains("dumpAllThreads"), report);
         assertTrue(captured.get() != null, "report must be pushed to the sink");
+    }
+
+    @Test
+    void repeatedScans_withinSixtySeconds_doNotResendSameStall() {
+        Thread stalled = new Thread(() -> { }, "worldthreader_repeated_dimension");
+        WorldThreadProgress progress = new WorldThreadProgress(stalled);
+        List<String> reports = new ArrayList<>();
+        StallWatchdog watchdog = new StallWatchdog(
+                () -> new StallWatchdog.Snapshot(List.of(progress), null, null, null), reports::add, 0L, 1000L);
+        watchdog.scanOnce(); watchdog.scanOnce();
+        assertTrue(reports.size() == 1, "one full report per stall per 60s, got " + reports.size());
     }
 
     @Test

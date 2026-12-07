@@ -53,6 +53,10 @@ public final class StallWatchdog implements Runnable {
     private final ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile Thread watchdogThread;
+    // One console line per stall, at most once per 60s. Full dump always written.
+    private final java.util.concurrent.ConcurrentHashMap<String, Long> lastReported =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long REPORT_INTERVAL_NANOS = 60_000_000_000L;
 
     public StallWatchdog(SnapshotSource source, ReportSink sink, long thresholdNanos, long pollIntervalMillis) {
         this.source = source;
@@ -113,17 +117,28 @@ public final class StallWatchdog implements Runnable {
         }
         long now = System.nanoTime();
         List<String> stalled = new ArrayList<>();
+        List<String> stalledKeys = new ArrayList<>();
         for (WorldThreadProgress p : snapshot.threads()) {
             long elapsed = now - p.lastProgressNanos();
             if (elapsed >= this.thresholdNanos && !p.thread().getState().equals(Thread.State.TERMINATED)) {
                 stalled.add("  world thread '" + p.thread().getName() + "' phase=" + p.phase()
                         + " no-progress-for=" + (elapsed / 1_000_000_000L) + "s state=" + p.thread().getState());
+                stalledKeys.add("world:" + p.thread().getName());
             }
         }
         long[] deadlocked = this.threadMXBean.findDeadlockedThreads();
         if (stalled.isEmpty() && (deadlocked == null || deadlocked.length == 0)) {
             return null;
         }
+
+        String key;
+        if (!stalledKeys.isEmpty()) key = stalledKeys.get(0); else key = "deadlocked";
+        Long last = this.lastReported.get(key);
+        if (last != null && now - last < REPORT_INTERVAL_NANOS) {
+            // Full dump already written for this stall; console stays quiet.
+            return null;
+        }
+        this.lastReported.put(key, now);
 
         String report = renderReport(snapshot, stalled, deadlocked);
         try {

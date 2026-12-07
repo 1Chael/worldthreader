@@ -110,7 +110,18 @@ public final class StartupCompatReport {
             sb.append("=== end report (no behavior changed) ===\n");
 
             String report = sb.toString();
-            WorldThreaderMod.LOGGER.info("Worldthreader startup report:\n{}", report);
+            // Quiet console: one line. Full report persists to `logs/worldthreader-startup.txt`.
+            int riskyCount = 0;
+            for (ModContainer mod : loaded) { if (matchesRisky(risky, mod.getMetadata().getId(), mod.getMetadata().getName())) riskyCount++; }
+            StringBuilder riskyNames = new StringBuilder();
+            for (ModContainer mod : loaded) {
+                if (matchesRisky(risky, mod.getMetadata().getId(), mod.getMetadata().getName())) {
+                    if (riskyNames.length() > 0) riskyNames.append(',');
+                    riskyNames.append(mod.getMetadata().getId());
+                }
+            }
+            WorldThreaderMod.LOGGER.info("Worldthreader startup: minecraft={} worldthreader={} active={} riskyLoaded={}[{}]",
+                    mcVersion, wtVersion, effective, riskyCount, riskyNames);
             writeFile(server, report);
         } catch (Throwable ignored) {
             // startup report must never affect gameplay

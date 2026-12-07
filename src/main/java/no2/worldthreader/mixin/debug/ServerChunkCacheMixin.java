@@ -59,7 +59,7 @@ public abstract class ServerChunkCacheMixin implements ThreadOwnedObject {
                 WorldThreaderMod.LOGGER.error("Thread {} is illegally accessing a chunk ({},{}) from ServerChunkCache owned by thread {}!", currentThread, i, j, this.worldthreader$getOwningThread());
                 WorldThreaderMod.LOGGER.error("This breaks the game.");
                 WorldThreaderMod.LOGGER.error("Thread {} stacktrace:", currentThread);
-                new Exception().printStackTrace();
+                WorldThreaderMod.LOGGER.debug("Thread {} stacktrace:", currentThread, new Exception());
             }
         }
     }

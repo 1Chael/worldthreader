@@ -199,11 +199,22 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		} catch (Exception ignored) {
 		}
 		this.watchdog = new StallWatchdog(this::watchdogSnapshot, (report) -> {
-			WorldThreaderMod.LOGGER.warn("Worldthreader stall watchdog:\n{}", report);
 			try {
 				java.nio.file.Path out = crashReportsDir.resolve("worldthreader-stall-" + System.currentTimeMillis() + ".txt");
 				java.nio.file.Files.writeString(out, report);
+				// ONE line only; full report lives in `out`.
+				String firstThread = "unknown"; long noProgressSec = thresholdNanos / 1_000_000_000L;
+				for (WorldThreadProgress p : watchdogSnapshot().threads()) {
+					if (p.lastProgressNanos() <= System.nanoTime() - thresholdNanos
+							&& !p.thread().getState().equals(Thread.State.TERMINATED)) {
+						firstThread = p.thread().getName();
+						noProgressSec = (System.nanoTime() - p.lastProgressNanos()) / 1_000_000_000L; break;
+					}
+				}
+				WorldThreaderMod.LOGGER.warn("Worldthreader stall: " + firstThread + " no progress "
+						+ noProgressSec + "s, report: " + out);
 			} catch (Exception ignored) {
+				// watchdog must never affect gameplay
 			}
 		}, thresholdNanos, pollMillis);
 		this.watchdog.start();
@@ -512,8 +523,8 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			} else {
 				WorldThreaderMod.LOGGER.info("Thread {} is using the exclusive world access again", currentThread);
 			}
-			WorldThreaderMod.LOGGER.info("Thread {} stacktrace for information:", currentThread);
-			new Exception().printStackTrace();
+			WorldThreaderMod.LOGGER.debug("Thread {} stacktrace for information:", currentThread);
+			WorldThreaderMod.LOGGER.debug("Thread {} stacktrace for information:", currentThread, new Exception());
 		}
 		if (thread == currentThread) {
 			// Reentrant; but still route through core to preserve exact semantics.
@@ -593,7 +604,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 
 	public void throwCrashIfPresent() {
 		if (this.crashReport != null) {
-			System.err.println("Server crash report created. Giving threads a chance to finish gracefully...");
+			WorldThreaderMod.LOGGER.warn("Server crash report created. Giving threads a chance to finish gracefully...");
 			//Give all world threads the opportunity to finish gracefully.
 			this.worldThreadSet.removeIf(thread -> {
 				try {

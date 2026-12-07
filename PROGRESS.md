@@ -47,3 +47,5 @@ No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getL
 - `worldthreader:bounded_wait_seconds` default60; barrier + exclusive tryAcquire timeout; watchdog + handleCrash; no silent.
 
 - verify: build + jcstress + smoke + startup20 + CONTROL-A + between-within-tick-barriers PASS.
+
+- ship cleanup 1: quiet logs (one-line stall + file + 60s; Fix A 3-line preview/debug; startup 3 lines; no printStackTrace/stderr; metrics debug).

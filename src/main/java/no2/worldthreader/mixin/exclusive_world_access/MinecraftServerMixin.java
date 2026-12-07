@@ -55,14 +55,20 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
         try {
             StackTraceElement[] stack = Thread.currentThread().getStackTrace();
             String caller = stack.length > 3 ? stack[3].toString() : "unknown";
-            // ONE rate-limited warning per distinct caller, with the stack. Caller stack captured (rare).
-            if (WORLDTHREADER$nonParticipantWarned.add(caller + '@' + Thread.currentThread().getName())) {
-                StringBuilder sb = new StringBuilder(512);
+            // ONE rate-limited warning per distinct caller. 3-line preview;
+            // full stack only at debug. Caller stack captured (rare).
+            if (WORLDTHREADER$nonParticipantWarned.add(caller)) {
+                StringBuilder sb = new StringBuilder(256);
                 sb.append("Worldthreader Fix A: non-participant thread '").append(Thread.currentThread().getName())
                         .append("' called an injected exclusive getter; granting VANILLA non-exclusive access ")
                         .append("(it can never reach a release point; exclusive would leak). It sees state mid-tick. caller=")
                         .append(caller);
-                for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+                if (WorldThreaderMod.LOGGER.isDebugEnabled()) {
+                    for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+                } else {
+                    int limit = Math.min(3, Math.max(0, stack.length - 4));
+                    for (int i = 4; i < 4 + limit; i++) sb.append(System.lineSeparator()).append("    at ").append(stack[i]);
+                }
                 WorldThreaderMod.LOGGER.warn(sb.toString());
             }
         } catch (Throwable ignored) {
