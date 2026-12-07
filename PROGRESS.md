@@ -49,3 +49,5 @@ No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getL
 - verify: build + jcstress + smoke + startup20 + CONTROL-A + between-within-tick-barriers PASS.
 
 - ship cleanup 1: quiet logs (one-line stall + file + 60s; Fix A 3-line preview/debug; startup 3 lines; no printStackTrace/stderr; metrics debug).
+
+- ship cleanup 2: FaultInjection/test-only inert proof; `javap` jar; no `wt-identity`; not moved.
