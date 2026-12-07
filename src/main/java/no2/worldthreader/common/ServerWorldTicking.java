@@ -30,24 +30,39 @@ public class ServerWorldTicking {
         Thread currentThread = Thread.currentThread();
         ThreadLocals.WORLD_THREAD_MINECRAFT_SERVER_ACCESS.set(server);
         boolean continueMultithreading = true;
-        while (continueMultithreading) {
-            //Start of tick barrier
-            FaultInjection.maybeThrow("before-first-barrier", serverWorld.dimension().identifier().toString());
-            if (worldThreadingManager.tickBarrier() < 0) {
-                continueMultithreading = false;
-            } else {
-                Thread mainThread = ((ThreadOwnedObject) serverWorld).worldthreader$getOwningThread();
-                ThreadHelper.swapOnMultithreadTickStart(mainThread, currentThread, threadOwnedObjects);
-                tickThreaded(server, worldThreadingManager, serverWorld);
-                ThreadHelper.swapOnMultithreadTickEnd(mainThread, currentThread, threadOwnedObjects);
-                //End of tick barrier
+        try {
+            while (continueMultithreading) {
+                //Start of tick barrier
+                FaultInjection.maybeThrow("before-first-barrier", serverWorld.dimension().identifier().toString());
                 if (worldThreadingManager.tickBarrier() < 0) {
                     continueMultithreading = false;
+                } else {
+                    Thread mainThread = ((ThreadOwnedObject) serverWorld).worldthreader$getOwningThread();
+                    ThreadHelper.swapOnMultithreadTickStart(mainThread, currentThread, threadOwnedObjects);
+                    try {
+                        tickThreaded(server, worldThreadingManager, serverWorld);
+                    } finally {
+                        // Ownership is restored even when a barrier/tick fails. A
+                        // failed barrier force-terminates via handleCrash; ownership
+                        // reacquire in `barrier` itself is `finally`.
+                        try { ThreadHelper.swapOnMultithreadTickEnd(mainThread, currentThread, threadOwnedObjects); }
+                        catch (Throwable ignored) {}
+                    }
+                    //End of tick barrier
+                    if (worldThreadingManager.tickBarrier() < 0) {
+                        continueMultithreading = false;
+                    }
                 }
             }
+        } catch (Throwable t) {
+            try {
+                CrashReport crashReport = CrashReport.forThrowable(t, "Worldthreader world thread failed");
+                worldThreadingManager.handleCrash(crashReport);
+            } catch (Throwable ignored) {}
+        } finally {
+            try { worldThreadingManager.releaseLevel(); } catch (Throwable ignored) {}
+            ThreadLocals.WORLD_THREAD_MINECRAFT_SERVER_ACCESS.remove();
         }
-        worldThreadingManager.releaseLevel();
-        ThreadLocals.WORLD_THREAD_MINECRAFT_SERVER_ACCESS.remove();
     }
 
     private static final java.util.concurrent.atomic.AtomicBoolean WORLDTHREADER$externalSpawned =
@@ -139,6 +154,9 @@ public class ServerWorldTicking {
             profilerFiller.pop();
         } catch (Throwable throwable) {
             delegateCrash(throwable, crashReason, serverLevel, worldThreadingManager);
+        } finally {
+            // Nothing may escape before the caller runs its barrier/final cleanup.
+            worldThreadingManager.worldthreader$touch("TICK_THREADED_RETURN");
         }
     }
 

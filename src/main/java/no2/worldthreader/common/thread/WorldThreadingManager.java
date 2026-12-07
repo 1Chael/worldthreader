@@ -346,20 +346,37 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 	 * @return next phaser phase, negative if terminated
 	 */
 	private int barrier(Phaser phaser) {
-        this.tryGiveAwayExclusiveWorldAccess();
-		boolean threadOwnsLevel = this.isWorldThread(Thread.currentThread());
-		if (threadOwnsLevel) {
-			this.releaseLevel();
+		boolean reacquire = false;
+		try {
+			this.tryGiveAwayExclusiveWorldAccess();
+			boolean threadOwnsLevel = this.isWorldThread(Thread.currentThread());
+			if (threadOwnsLevel) {
+				this.releaseLevel();
+				reacquire = true;
+			}
+			int phase = phaser.getPhase();
+			this.worldthreader$touch("barrier-arrive");
+			phaser.arrive();
+			int nextPhase = phaser.awaitAdvance(phase);
+			this.worldthreader$touch("barrier-done");
+			return nextPhase;
+		} catch (Throwable t) {
+			this.safeHandleCrash(CrashReport.forThrowable(t, "Worldthreader barrier failed"), t);
+			throw t;
+		} finally {
+			if (reacquire) {
+				try { this.reacquireLevel(); } catch (Throwable t) {
+					this.safeHandleCrash(CrashReport.forThrowable(t, "Worldthreader barrier reacquire failed"), t);
+					throw t;
+				}
+			}
 		}
-        int phase = phaser.getPhase();
-		this.worldthreader$touch("barrier-arrive");
-		phaser.arrive();
-		int nextPhase = phaser.awaitAdvance(phase);
-		if (threadOwnsLevel) {
-			this.reacquireLevel();
+	}
+
+	private void safeHandleCrash(CrashReport report, Throwable original) {
+		try { this.handleCrash(report); } catch (Throwable handlerFailure) {
+			try { original.addSuppressed(handlerFailure); } catch (Throwable ignored) {}
 		}
-		this.worldthreader$touch("barrier-done");
-		return nextPhase;
 	}
 
 	/**
