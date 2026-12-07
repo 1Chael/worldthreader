@@ -2,6 +2,7 @@ package no2.worldthreader.mixin.threadsafe_scoreboard;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.numbers.NumberFormat;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import net.minecraft.world.scores.Score;
 import no2.worldthreader.common.scoreboard.AtomicArithmeticScore;
 import org.jetbrains.annotations.Nullable;
@@ -13,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,6 +54,21 @@ public abstract class ScoreMixin implements AtomicArithmeticScore {
     @Override
     public int worldthreader$compareExchangeValue(int expectedValue, int newValue) {
         return this.atomicValue.compareAndExchange(expectedValue, newValue);
+    }
+
+    /**
+     * pack() reads the vanilla fields directly, which would bypass the atomic mirrors and
+     * persist stale/default scoreboard data. Replace the returned value with the atomic mirrors.
+     * @ModifyReturnValue (not @Overwrite) so other mods' injectors on pack() can cooperate.
+     */
+    @ModifyReturnValue(method = "pack", at = @At("RETURN"))
+    public Score.Packed worldthreader$pack(Score.Packed original) {
+        return new Score.Packed(
+                this.atomicValue.get(),
+                this.atomicLocked.get(),
+                Optional.ofNullable(this.atomicDisplay.get()),
+                Optional.ofNullable(this.atomicNumberFormat.get())
+        );
     }
 
     /**

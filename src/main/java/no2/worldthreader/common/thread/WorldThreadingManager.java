@@ -1,9 +1,7 @@
 package no2.worldthreader.common.thread;
 
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ReferenceMap;
-import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import net.minecraft.CrashReport;
 import net.minecraft.CrashReportCategory;
 import net.minecraft.ReportedException;
@@ -24,34 +22,44 @@ import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Phaser;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static no2.worldthreader.init.ModGameRules.INITIAL_FALSE;
 
-public class WorldThreadingManager {
+public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 
-	public static boolean DEBUG = INITIAL_FALSE; //This should not be static, but it is used for debugging only
+	/**
+	 * Per-server debug flag. It is synchronized from the {@code worldthreader:debug} game rule on
+	 * the main thread before the parallel phase and read by the dimension threads, hence
+	 * {@code volatile}. Deliberately not static: a restarted integrated server or several server
+	 * instances must not share debug state.
+	 */
+	private volatile boolean debug = INITIAL_FALSE;
 
 	private final MinecraftServer server;
 	private final Phaser tickBarrier;
 	private final Phaser withinTickBarrier;
-	private final Reference2ReferenceLinkedOpenHashMap<Thread, ResourceKey<Level>> worldThreads;
-	private final Reference2ReferenceOpenHashMap<Thread, ThreadOwnedObject[]> worldThreads2OwnedObjects;
+	private final WorldThreadSet worldThreadSet;
+	private final java.util.Map<Thread, WorldThreadProgress> progressByThread = new java.util.concurrent.ConcurrentHashMap<>();
+	private volatile StallWatchdog watchdog;
 
 
-	private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
+	// Exclusive-access protocol delegated to no-Minecraft-type ExclusiveAccess (manager delegates; scoreboard + Fix A/B intact).
+	private final ExclusiveAccess exclusiveAccess;
 
-	private final Semaphore yieldingLevels = new Semaphore(0); //Usually 0, unless threads are currently trying to give the world to another thread which hasn't acquired it yet
-	private final Semaphore reacquireLevels = new Semaphore(0); //Usually 0, unless a thread is currently giving back its exclusive world access to the world threads
-
-
-	//This variable is only modified by the owner of the permit from the semaphore (using the semaphore like a mutex)
-	private final AtomicReference<Thread> threadWithExclusiveWorldAccess = new AtomicReference<>(null);
+	// Read-only per-world-thread health for stall + crash reports. No new locks.
+	private final java.util.Map<Thread, WorldThreadHealth> healthByThread = new ConcurrentHashMap<>();
 
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
+	private volatile long barrierWaitTimeoutNanos = 60_000_000_000L; // default 60s
+	// Debug-only, once/minute metric summary. No per-tick allocation.
+	private final java.util.concurrent.atomic.AtomicLong lastMetricsSummaryNanos =
+			new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
 
     public final Object2ReferenceOpenHashMap<UUID, PlayerInfo> lastPlayerInfos = new Object2ReferenceOpenHashMap<>();
     private InterdimensionalEntityInfo interdimensionalEntityInfo;
@@ -65,34 +73,248 @@ public class WorldThreadingManager {
 		this.withinTickBarrier = new Phaser();
 		this.tickBarrier.register();
 
-		this.worldThreads = new Reference2ReferenceLinkedOpenHashMap<>();
-		this.worldThreads2OwnedObjects = new Reference2ReferenceOpenHashMap<>();
+		this.worldThreadSet = new WorldThreadSet();
 
 		Iterable<ServerLevel> worlds = this.server.getAllLevels();
 		for (ServerLevel world : worlds) {
 			ThreadOwnedObject[] worldThreadOwned = {((ThreadOwnedObject) world), (ThreadOwnedObject) world.getChunkSource()};
 			Thread worldThread = new Thread(() -> ServerWorldTicking.runWorldThread(server, this, world, worldThreadOwned));
 			ThreadHelper.setWorldThreadName(worldThread, world);
-			this.worldThreads2OwnedObjects.put(worldThread, worldThreadOwned);
-			//Insert the worlds in ticking order
-			this.worldThreads.put(worldThread, world.dimension());
-
-            this.tickBarrier.register();
+			// A dead world thread must not leave the main thread parked in a barrier
+			// until the watchdog fires. Report + drive existing crash path immediately.
+			worldThread.setUncaughtExceptionHandler((t, e) -> {
+				try {
+					WorldThreaderMod.LOGGER.error("Worldthreader world thread '{}' died", t.getName(), e);
+				} catch (Throwable ignored) {}
+				try {
+					this.handleCrash(net.minecraft.CrashReport.forThrowable(e, "Worldthreader world thread died: " + t.getName()));
+				} catch (Throwable ignored) {
+					// crash path must not throw from an uncaught handler
+				}
+			});
+			this.worldThreadSet.register(worldThread, world.dimension(), worldThreadOwned);
+			this.progressByThread.put(worldThread, new WorldThreadProgress(worldThread));
+			this.healthByThread.put(worldThread,
+					new WorldThreadHealth(worldThread.getName(), world.dimension().identifier().toString(),
+							WorldThreadHealth.State.RUNNING, null));
+			this.tickBarrier.register();
 			this.withinTickBarrier.register();
-			worldThread.start();
+		}
+		// Safe publication (R-01 + startup NPE fix): assign EVERY field a world
+		// thread can read, including `exclusiveAccess`, BEFORE starting any thread.
+		// `this` escapes into ExclusiveAccess.Ownership here, but ExclusiveAccess
+		// does not call back during construction, and no thread is started yet.
+		this.exclusiveAccess = new ExclusiveAccess(
+				this::numberOfLevels, this::isWorldThread, this::isParticipant, this);
+		// Low-overhead, report-only stall watchdog. No behavior change on a healthy server.
+		try {
+			java.nio.file.Path crashReports = this.server.getServerDirectory().resolve("crash-reports");
+			this.startWatchdog(15_000_000_000L, 1000L, crashReports);
+		} catch (Throwable ignored) {
+			// watchdog must never affect gameplay
+		}
+		// Start only after every registration AND every field assignment above,
+		// so a world thread never observes a partially constructed manager (R-01).
+		// `startAll()` is the LAST statement of the constructor (safe-publication point).
+		this.worldThreadSet.startAll();
+	}
+
+	private void maybeMetricsSummary() {
+		if (!this.debug) return;
+		final long period = 60_000_000_000L;
+		long now = System.nanoTime();
+		long last = this.lastMetricsSummaryNanos.get();
+		if (now - last < period) return;
+		if (!this.lastMetricsSummaryNanos.compareAndSet(last, now)) return;
+
+		long barrierTotal = 0; long exclusiveTotal = 0; long tickTotal = 0;
+		StringBuilder perDim = new StringBuilder(128);
+		for (WorldThreadProgress p : this.progressByThread.values()) {
+			barrierTotal += p.barrierWaitNanos(); long t = p.tickNanos(); tickTotal += t;
+			if (perDim.length() > 0) perDim.append(',');
+			perDim.append(p.thread().getName()).append('=').append(t / 1_000_000);
+		}
+		try { exclusiveTotal = this.exclusiveAccess.exclusiveHoldNanos(); } catch (Throwable ignored) {}
+		WorldThreaderMod.LOGGER.info("Worldthreader metrics 60s barrierWaitMs={} exclusiveHoldMs={} perDimensionTickMs(total)={} perDimMs=[{}]",
+				barrierTotal / 1_000_000, exclusiveTotal / 1_000_000, tickTotal / 1_000_000, perDim);
+	}
+
+	public void worldthreader$addTickNanos(Thread t, long nanos) {
+		WorldThreadProgress p = this.progressByThread.get(t); if (p != null) p.addTickNanos(nanos);
+	}
+
+	public void worldthreader$markRunning(Thread t, String dimension) {
+		if (this.healthByThread.containsKey(t)) {
+			this.healthByThread.put(t, new WorldThreadHealth(t.getName(), dimension, WorldThreadHealth.State.RUNNING, null));
 		}
 	}
 
+	public void worldthreader$markFailed(Thread t, Throwable e) {
+		WorldThreadHealth old = this.healthByThread.get(t);
+		if (old != null && old.state() != WorldThreadHealth.State.FAILED) {
+			String lastException = e == null ? "unknown" : e.getClass().getName()
+					+ (e.getMessage() == null ? "" : ": " + e.getMessage());
+			this.healthByThread.put(t, new WorldThreadHealth(old.threadName(), old.dimension(),
+					WorldThreadHealth.State.FAILED, lastException));
+		}
+	}
+
+	public void worldthreader$markTerminated(Thread t) {
+		WorldThreadHealth old = this.healthByThread.get(t);
+		if (old != null && old.state() != WorldThreadHealth.State.FAILED) {
+			this.healthByThread.put(t, new WorldThreadHealth(old.threadName(), old.dimension(),
+					WorldThreadHealth.State.TERMINATED, old.lastException()));
+		}
+	}
+
+	public java.util.List<WorldThreadHealth> worldthreader$health() {
+		return java.util.List.copyOf(this.healthByThread.values());
+	}
+
+	public String worldthreader$healthReport() {
+		StringBuilder sb = new StringBuilder(256);
+		for (WorldThreadHealth h : this.worldthreader$health()) {
+			sb.append("  ").append(h.threadName()).append(" dimension=").append(h.dimension())
+					.append(" state=").append(h.state());
+			if (h.lastException() != null) sb.append(" lastException=").append(h.lastException());
+			sb.append('\n');
+		}
+		return sb.toString();
+	}
+
+	/** Per-thread progress; no locks, no allocation. No-op on non-world threads. */
+	public void worldthreader$touch(String phase) {
+		WorldThreadProgress progress = this.progressByThread.get(Thread.currentThread());
+		if (progress != null) {
+			progress.touch(phase);
+		}
+	}
+
+	public void startWatchdog(long thresholdNanos, long pollMillis, java.nio.file.Path crashReportsDir) {
+		if (this.watchdog != null) {
+			return;
+		}
+		try {
+			java.nio.file.Files.createDirectories(crashReportsDir);
+		} catch (Exception ignored) {
+		}
+		this.watchdog = new StallWatchdog(this::watchdogSnapshot, (report) -> {
+			try {
+				java.nio.file.Path out = crashReportsDir.resolve("worldthreader-stall-" + System.currentTimeMillis() + ".txt");
+				java.nio.file.Files.writeString(out, report);
+				// ONE line only; full report lives in `out`.
+				String firstThread = "unknown"; long noProgressSec = thresholdNanos / 1_000_000_000L;
+				for (WorldThreadProgress p : watchdogSnapshot().threads()) {
+					if (p.lastProgressNanos() <= System.nanoTime() - thresholdNanos
+							&& !p.thread().getState().equals(Thread.State.TERMINATED)) {
+						firstThread = p.thread().getName();
+						noProgressSec = (System.nanoTime() - p.lastProgressNanos()) / 1_000_000_000L; break;
+					}
+				}
+				WorldThreaderMod.LOGGER.warn("Worldthreader stall: " + firstThread + " no progress "
+						+ noProgressSec + "s, report: " + out);
+			} catch (Exception ignored) {
+				// watchdog must never affect gameplay
+			}
+		}, thresholdNanos, pollMillis);
+		this.watchdog.start();
+	}
+
+	public void stopWatchdog() {
+		StallWatchdog w = this.watchdog;
+		if (w != null) {
+			w.stop();
+			this.watchdog = null;
+		}
+	}
+
+	private StallWatchdog.Snapshot watchdogSnapshot() {
+		return new StallWatchdog.Snapshot(
+				new java.util.ArrayList<>(this.progressByThread.values()),
+				phaserSnapshot("tickBarrier", this.tickBarrier),
+				phaserSnapshot("withinTickBarrier", this.withinTickBarrier),
+				new StallWatchdog.ExclusiveState(
+						String.valueOf(this.exclusiveAccess.exclusiveHolder()),
+						this.exclusiveAccess.threadsRequestingExclusiveWorldAccess(),
+						this.exclusiveAccess.yieldingPermits(),
+						this.exclusiveAccess.reacquirePermits(),
+						holderNotParticipant(),
+						formatAcquisitionStack()),
+				this.worldthreader$health());
+	}
+
+	private boolean holderNotParticipant() {
+		Thread holder = this.exclusiveAccess.exclusiveHolder();
+		return holder != null && !isParticipant(holder);
+	}
+
+	private String formatAcquisitionStack() {
+		StackTraceElement[] stack = this.exclusiveAccess.acquisitionStack();
+		if (stack == null || stack.length == 0) return null;
+		StringBuilder sb = new StringBuilder(512);
+		for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+		return sb.toString();
+	}
+
+	private static StallWatchdog.BarrierState phaserSnapshot(String name, Phaser phaser) {
+		return new StallWatchdog.BarrierState(name, phaser.getPhase(), phaser.getRegisteredParties(),
+				phaser.getArrivedParties(), phaser.getUnarrivedParties(), phaser.isTerminated());
+	}
+
 	public int numberOfLevels() {
-		return this.worldThreads.size();
+		return this.worldThreadSet.size();
+	}
+
+	public boolean isDebug() {
+		return this.debug;
+	}
+
+	public void setDebug(boolean debug) {
+		this.debug = debug;
+	}
+
+	/**
+	 * Reads the debug flag of the server that owns {@code level}. There is no shared static flag,
+	 * so two server instances (or a restarted integrated server) keep independent state.
+	 */
+	public static boolean isDebugging(ServerLevel level) {
+		return level.getServer() != null
+				&& ((MinecraftServerExtended) level.getServer()).worldthreader$getThreadingManager() instanceof WorldThreadingManager manager
+				&& manager.isDebug();
 	}
 
 	public static void ensureExclusiveScoreboardAccess(MinecraftServer server) {
 		WorldThreadingManager worldThreadingManager = ((MinecraftServerExtended) server).worldthreader$getThreadingManager();
 		if (worldThreadingManager != null && worldThreadingManager.isMultiThreadedPhase()) {
+			// Scoreboard diagnostics (NO behavior change; scoreboard exclusivity unchanged).
+			// When a NON-participant takes exclusive access through the scoreboard path, log ONE
+			// rate-limited warning with caller stack; acquisition stack is captured by
+			// waitForExclusiveWorldAccess for the stall report. If this path is ever the leak,
+			// the next report names it. NOT auto-disabling anything; NOT converting hang->exception.
+			Thread current = Thread.currentThread();
+			if (!worldThreadingManager.isParticipant(current)) {
+				String caller;
+				try {
+					StackTraceElement[] stack = current.getStackTrace();
+					caller = stack.length > 2 ? stack[2].toString() : "unknown";
+					if (worldThreader$scoreboardNonParticipantWarned.add(caller + '@' + current.getName())) {
+						StringBuilder sb = new StringBuilder(512);
+						sb.append("Worldthreader scoreboard diagnostic: NON-participant thread '").append(current.getName())
+								.append("' called ensureExclusiveScoreboardAccess; taking exclusive access anyway (scoreboard behavior UNCHANGED). ")
+								.append("A thread that can never reach a release point would leak; acquisition stack recorded for stall report. caller=")
+								.append(caller);
+						for (StackTraceElement e : stack) sb.append(System.lineSeparator()).append("    at ").append(e);
+						WorldThreaderMod.LOGGER.warn(sb.toString());
+					}
+				} catch (Throwable ignored) {
+					// diagnostics must never change behavior
+				}
+			}
             worldThreadingManager.waitForExclusiveWorldAccess(false);
         }
 	}
+
+	private static final Set<String> worldThreader$scoreboardNonParticipantWarned = ConcurrentHashMap.newKeySet();
 
 	public static void crashIfNoExclusiveScoreboardAccess(MinecraftServer server) {
 		if (!hasExclusiveScoreboardAccess(server)) {
@@ -104,7 +326,7 @@ public class WorldThreadingManager {
 		WorldThreadingManager worldThreadingManager = ((MinecraftServerExtended) server).worldthreader$getThreadingManager();
 		if (worldThreadingManager != null && worldThreadingManager.isMultiThreadedPhase()) {
 			Thread currentThread = Thread.currentThread();
-			Thread thread = worldThreadingManager.threadWithExclusiveWorldAccess.get();
+			Thread thread = worldThreadingManager.exclusiveAccess.exclusiveHolder();
 			return thread == currentThread;
 		}
 		return true;
@@ -133,11 +355,17 @@ public class WorldThreadingManager {
 	}
 
 	public boolean isWorldThread(Thread thread) {
-		return this.worldThreads.containsKey(thread);
+		return this.worldThreadSet.isWorldThread(thread);
+	}
+
+	/** Fix A: participant = world thread OR main server thread. */
+	public boolean isParticipant(Thread thread) {
+		return ExclusiveAccessPolicy.isParticipant(
+				isWorldThread(thread), thread == this.server.getRunningThread());
 	}
 
     public boolean isWorldThreadOf(ResourceKey<Level> dimension) {
-		return dimension.equals(this.worldThreads.get(Thread.currentThread()));
+		return this.worldThreadSet.isWorldThreadOf(Thread.currentThread(), dimension);
 	}
 
     public boolean isWorldThreadOf(ServerLevel serverLevel) {
@@ -162,6 +390,24 @@ public class WorldThreadingManager {
 		return worldThreadingManager != null && worldThreadingManager.isMultiThreadedPhase() && worldThreadingManager.isWorldThreadOf(world);
 	}
 
+	public void setBarrierWaitTimeoutSeconds(long seconds) {
+		long safeSeconds = Math.max(1L, seconds); long timeoutNanos = safeSeconds * 1_000_000_000L;
+		this.barrierWaitTimeoutNanos = timeoutNanos;
+		try { this.exclusiveAccess.setTimeoutNanos(timeoutNanos); } catch (Throwable ignored) {}
+	}
+	public long barrierWaitTimeoutNanos() { return this.barrierWaitTimeoutNanos; }
+
+	private void barrierExpired(Phaser phaser, String reason) {
+		String which = phaser == this.tickBarrier ? "tickBarrier"
+				: phaser == this.withinTickBarrier ? "withinTickBarrier" : "barrier";
+		String message = "Worldthreader bounded wait expired " + reason + " at " + which
+				+ " after " + (this.barrierWaitTimeoutNanos / 1_000_000_000L) + "s";
+		try { if (this.watchdog != null) this.watchdog.reportNow(message); } catch (Throwable ignored) {}
+		java.util.concurrent.TimeoutException timeout = new java.util.concurrent.TimeoutException(message);
+		this.safeHandleCrash(CrashReport.forThrowable(timeout, "Worldthreader bounded wait expired"), timeout);
+		throw new RuntimeException(message, timeout);
+	}
+
 	public int tickBarrier() {
 		return this.barrier(this.tickBarrier);
 	}
@@ -177,35 +423,23 @@ public class WorldThreadingManager {
 	public void terminate() {
 		this.tickBarrier.forceTermination();
 		this.withinTickBarrier.forceTermination();
+		this.exclusiveAccess.terminate(); // Fix B
 	}
 
 	public void threadingSafePoint() {
 		this.tryGiveAwayExclusiveWorldAccess();
-		if (this.threadsRequestingExclusiveWorldAccess.get() > 0) {
+		if (this.exclusiveAccess.threadsRequestingExclusiveWorldAccess() > 0) {
 			this.releaseLevel();
 			this.reacquireLevel();
 		}
 	}
 
 	public void releaseLevel() {
-		if (!this.isWorldThread(Thread.currentThread())) {
-			throw new IllegalCallerException("Only level threads can release their level for other threads!");
-		}
-		this.yieldingLevels.release();
+		this.exclusiveAccess.releaseLevel();
 	}
 
 	private void reacquireLevel() {
-		if (!this.isWorldThread(Thread.currentThread())) {
-			throw new IllegalCallerException("Only level threads can release reacquire their level after yielding!");
-		}
-		if (this.threadsRequestingExclusiveWorldAccess.get() == 0) {
-			boolean b = this.yieldingLevels.tryAcquire();
-			if (b) {
-				return;
-			}
-			//If tryAcquire didn't work, it is guaranteed that we can reacquire below, since some other thread must have taken exclusive access
-		}
-		this.reacquireLevels.acquireUninterruptibly();
+		this.exclusiveAccess.reacquireLevel();
 	}
 
 	/**
@@ -215,18 +449,52 @@ public class WorldThreadingManager {
 	 * @return next phaser phase, negative if terminated
 	 */
 	private int barrier(Phaser phaser) {
-        this.tryGiveAwayExclusiveWorldAccess();
-		boolean threadOwnsLevel = this.isWorldThread(Thread.currentThread());
-		if (threadOwnsLevel) {
-			this.releaseLevel();
+		boolean reacquire = false;
+		try {
+			this.tryGiveAwayExclusiveWorldAccess();
+			boolean threadOwnsLevel = this.isWorldThread(Thread.currentThread());
+			if (threadOwnsLevel) {
+				this.releaseLevel();
+				reacquire = true;
+			}
+			int phase = phaser.getPhase();
+			this.worldthreader$touch("barrier-arrive");
+			phaser.arrive();
+			long waitStart = System.nanoTime();
+			int nextPhase;
+			try {
+				nextPhase = phaser.awaitAdvanceInterruptibly(phase,
+						this.barrierWaitTimeoutNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				this.barrierExpired(phaser, "barrier interrupted");
+				throw new RuntimeException("barrier interrupted"); // unreachable
+			} catch (java.util.concurrent.TimeoutException timeout) {
+				this.barrierExpired(phaser, "barrier wait timeout");
+				throw new RuntimeException(timeout); // unreachable
+			}
+			WorldThreadProgress progress = this.progressByThread.get(Thread.currentThread());
+			if (progress != null) progress.addBarrierWaitNanos(System.nanoTime() - waitStart);
+			this.worldthreader$touch("barrier-done");
+			this.maybeMetricsSummary();
+			return nextPhase;
+		} catch (Throwable t) {
+			this.safeHandleCrash(CrashReport.forThrowable(t, "Worldthreader barrier failed"), t);
+			throw t;
+		} finally {
+			if (reacquire) {
+				try { this.reacquireLevel(); } catch (Throwable t) {
+					this.safeHandleCrash(CrashReport.forThrowable(t, "Worldthreader barrier reacquire failed"), t);
+					throw t;
+				}
+			}
 		}
-        int phase = phaser.getPhase();
-		phaser.arrive();
-		int nextPhase = phaser.awaitAdvance(phase);
-		if (threadOwnsLevel) {
-			this.reacquireLevel();
+	}
+
+	private void safeHandleCrash(CrashReport report, Throwable original) {
+		try { this.handleCrash(report); } catch (Throwable handlerFailure) {
+			try { original.addSuppressed(handlerFailure); } catch (Throwable ignored) {}
 		}
-		return nextPhase;
 	}
 
 	/**
@@ -245,9 +513,9 @@ public class WorldThreadingManager {
 	 */
     public void waitForExclusiveWorldAccess(boolean noDebug) {
 		Thread currentThread = Thread.currentThread();
-		Thread thread = this.threadWithExclusiveWorldAccess.get();
+		Thread thread = this.exclusiveAccess.exclusiveHolder();
 
-		if (DEBUG) {
+		if (this.debug) {
 			if (thread != currentThread) {
                 WorldThreaderMod.LOGGER.info("Thread {} is requesting exclusive world access", currentThread);
 				WorldThreaderMod.LOGGER.info("This slows down the game, but at least doesn't break it.");
@@ -255,108 +523,90 @@ public class WorldThreadingManager {
 			} else {
 				WorldThreaderMod.LOGGER.info("Thread {} is using the exclusive world access again", currentThread);
 			}
-			WorldThreaderMod.LOGGER.info("Thread {} stacktrace for information:", currentThread);
-			new Exception().printStackTrace();
+			WorldThreaderMod.LOGGER.debug("Thread {} stacktrace for information:", currentThread);
+			WorldThreaderMod.LOGGER.debug("Thread {} stacktrace for information:", currentThread, new Exception());
 		}
 		if (thread == currentThread) {
-			return;
+			// Reentrant; but still route through core to preserve exact semantics.
 		}
 
-		this.threadsRequestingExclusiveWorldAccess.getAndIncrement();
-		if (this.isWorldThread(currentThread)) {
-			this.yieldingLevels.release(); //Release our own level first to avoid deadlocks
-		}
-		//In case other threads have not reacquired their level (e.g. due to being in a barrier), we have to acquire
-		// those as well.
-		int toAcquire = this.numberOfLevels();
-		//Non-atomic acquiring is fine here, since threadsRequestingExclusiveWorldAccess != 0 is ensured here, and other
-		// threads only release to the reacquireLevels semaphore when threadsRequestingExclusiveWorldAccess == 0
-		int availableReacquirePermits = this.reacquireLevels.availablePermits();
-		if (availableReacquirePermits > 0)
-			if (this.reacquireLevels.tryAcquire(availableReacquirePermits)) {
-				toAcquire -= availableReacquirePermits;
-			}
-
-		if (toAcquire > 0) {
-			//If multiple threads try to acquire exclusive world access, all but one will block here
-			this.yieldingLevels.acquireUninterruptibly(toAcquire); //Also have to acquire our own level after releasing before
-		}
-
-
-		this.threadWithExclusiveWorldAccess.set(currentThread);
-
-		//Now we have exclusive world access.
-		this.setOwnershipOfAllThreadOwnedObjects(currentThread);
-		if (DEBUG) {
+		this.exclusiveAccess.waitForExclusiveWorldAccess(noDebug);
+		//Now we have exclusive world access (or reentrant no-op); ownership set by ExclusiveAccess.Ownership.
+		if (this.debug) {
 			WorldThreaderMod.LOGGER.info("Thread {} has acquired exclusive world access", currentThread.getName());
-			WorldThreaderMod.LOGGER.info("Total threads requesting exclusive world access: {}", this.threadsRequestingExclusiveWorldAccess.get());
+			WorldThreaderMod.LOGGER.info("Total threads requesting exclusive world access: {}", this.exclusiveAccess.threadsRequestingExclusiveWorldAccess());
         }
     }
 
+	@Override
+	public void onTimeout(String message) {
+		try { if (this.watchdog != null) this.watchdog.reportNow(message); } catch (Throwable ignored) {}
+		java.util.concurrent.TimeoutException timeout = new java.util.concurrent.TimeoutException(message);
+		this.handleCrash(CrashReport.forThrowable(timeout, "Worldthreader bounded wait expired"));
+		throw new RuntimeException(message, timeout); // never return to continue
+	}
+
+	@Override
+	public void setOwner(Thread currentThread) {
+		setOwnershipOfAllThreadOwnedObjects(currentThread);
+	}
+
+	@Override
+	public void resetOwnership() {
+		resetOwnershipOfAllThreadOwnedObjects();
+	}
+
 	private void setOwnershipOfAllThreadOwnedObjects(Thread currentThread) {
-		for (ThreadOwnedObject[] threadOwnedObjects : this.worldThreads2OwnedObjects.values()) {
+		this.worldThreadSet.forEachOwned((owner, threadOwnedObjects) -> {
 			for (ThreadOwnedObject threadOwnedObject : threadOwnedObjects) {
 				if (threadOwnedObject != null) {
 					threadOwnedObject.worldthreader$setOwningThread(currentThread);
 				}
 			}
-		}
+		});
     }
 
 	private void resetOwnershipOfAllThreadOwnedObjects() {
-        this.worldThreads2OwnedObjects.forEach((key, threadOwnedObjects) -> {
+        this.worldThreadSet.forEachOwned((owner, threadOwnedObjects) -> {
             for (ThreadOwnedObject threadOwnedObject : threadOwnedObjects) {
                 if (threadOwnedObject != null) {
-                    threadOwnedObject.worldthreader$setOwningThread(key);
+                    threadOwnedObject.worldthreader$setOwningThread(owner);
                 }
             }
         });
     }
 
     public void tryGiveAwayExclusiveWorldAccess() {
-		Thread thread = this.threadWithExclusiveWorldAccess.get();
-		if (thread != null && thread == Thread.currentThread()) {
-			this.resetOwnershipOfAllThreadOwnedObjects();
-			int threadsRequestingExclusiveAccess = this.threadsRequestingExclusiveWorldAccess.decrementAndGet();
-			if (DEBUG) {
-				WorldThreaderMod.LOGGER.info("Thread {} releasing exclusive world access", thread.getName());
-				WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", threadsRequestingExclusiveAccess);
-			}
-			this.threadWithExclusiveWorldAccess.set(null);
-			int levelsToRelease = this.numberOfLevels();
-
-			if (threadsRequestingExclusiveAccess == 0) {
-				if (this.isWorldThread(thread)) {
-					levelsToRelease--;
-				}
-				//Give back levels to the level threads
-				this.reacquireLevels.release(levelsToRelease);
-			} else {
-				//Yield all levels again to allow waiting thread to progress
-				this.yieldingLevels.release(levelsToRelease);
-				if (this.isWorldThread(thread)) {
-					this.reacquireLevel();
-				}
-			}
-        }
+		boolean wasHolder = this.exclusiveAccess.exclusiveHolder() == Thread.currentThread();
+		Thread thread = this.exclusiveAccess.exclusiveHolder();
+		int before = this.exclusiveAccess.threadsRequestingExclusiveWorldAccess();
+		this.exclusiveAccess.tryGiveAwayExclusiveWorldAccess();
+		if (wasHolder && this.debug) {
+			WorldThreaderMod.LOGGER.info("Thread {} releasing exclusive world access", thread != null ? thread.getName() : "?");
+			WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", before - 1);
+		}
     }
 
 
 	public synchronized void handleCrash(CrashReport crashReport) {
 		if (this.crashReport == null) {
 			this.crashReport = crashReport;
+			try { this.worldthreader$markFailed(Thread.currentThread(), crashReport.getException()); } catch (Throwable ignored) {}
 			this.tickBarrier.forceTermination(); //Destroy the tick barrier to prevent all threads from entering a new tick and to wake up the main thread.
             //The main thread will call throwCrashReportIfPresent()
+			this.withinTickBarrier.forceTermination();
+			this.exclusiveAccess.terminate(); // Fix B
 		} else {
+			try { this.worldthreader$markFailed(Thread.currentThread(), crashReport.getException()); } catch (Throwable ignored) {}
 			this.crashReport.addCategory("Crashing while already crashing").setDetail("Crash Report", crashReport);
 		}
 	}
 
 	public void throwCrashIfPresent() {
 		if (this.crashReport != null) {
-			System.err.println("Server crash report created. Giving threads a chance to finish gracefully...");
+			WorldThreaderMod.LOGGER.warn("Server crash report created. Giving threads a chance to finish gracefully...");
 			//Give all world threads the opportunity to finish gracefully.
-			this.worldThreads.keySet().removeIf(thread -> {
+			this.worldThreadSet.removeIf(thread -> {
 				try {
 					thread.join(1000);
 				} catch (InterruptedException ignored) {
@@ -365,7 +615,7 @@ public class WorldThreadingManager {
 				return !thread.isAlive();
 			});
 			this.withinTickBarrier.forceTermination();
-			this.worldThreads.keySet().removeIf(thread -> {
+			this.worldThreadSet.removeIf(thread -> {
 				try {
 					thread.join(1000);
 				} catch (InterruptedException ignored) {
@@ -374,9 +624,17 @@ public class WorldThreadingManager {
 				return !thread.isAlive();
 			});
 
-			if (!this.worldThreads.isEmpty()) {
+			// read-only per-thread health in crash reports
+			try {
+				CrashReportCategory healthCat = this.crashReport.addCategory("WorldThreader per-thread health");
+				healthCat.setDetail("States", this.worldthreader$healthReport());
+				for (WorldThreadHealth h : this.worldthreader$health()) {
+					healthCat.setDetail("Thread " + h.threadName(), h);
+				}
+			} catch (Throwable ignored) {}
+			if (!this.worldThreadSet.isEmpty()) {
 				CrashReportCategory levelThreadsNotFinishedGracefully = this.crashReport.addCategory("Level threads not finished gracefully");
-				this.worldThreads.forEach((thread, level) -> {
+				this.worldThreadSet.forEach((thread, level) -> {
 					//Append to crash report
 					levelThreadsNotFinishedGracefully.setDetail("Level", level);
 					levelThreadsNotFinishedGracefully.setDetail("Thread", thread);

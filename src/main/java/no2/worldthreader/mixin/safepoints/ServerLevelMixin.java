@@ -61,7 +61,11 @@ public abstract class ServerLevelMixin extends Level {
 
     @Unique
     private void safePoint() {
+        // When worldthreader:active=false there is no WorldThreadingManager; do nothing.
         WorldThreadingManager worldThreadingManager = WorldThreadingManager.get(this);
+        if (worldThreadingManager == null) {
+            return;
+        }
         worldThreadingManager.threadingSafePoint();
     }
 }

@@ -15,6 +15,9 @@ public interface MinecraftServerExtended {
 
     boolean worldthreader$isTickMultithreaded();
 
+    /** Effective mode, read once at server start; runtime gamerule changes do not alter it. */
+    boolean worldthreader$activeAtStart();
+
     @Nullable
     WorldThreadingManager worldthreader$getThreadingManager();
 

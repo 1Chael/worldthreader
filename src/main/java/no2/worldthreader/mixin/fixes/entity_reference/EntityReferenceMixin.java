@@ -7,6 +7,7 @@ import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.UUIDLookup;
 import net.minecraft.world.level.entity.UniquelyIdentifyable;
+import no2.worldthreader.common.mixin_support.CrossDimensionLookup;
 import no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended;
 import no2.worldthreader.common.thread.WorldThreadingManager;
 import org.jetbrains.annotations.NotNull;
@@ -45,17 +46,28 @@ public abstract class EntityReferenceMixin {
      */
     @Unique
     private Entity getEntityInAnyDimension(ServerLevel serverLevel, WorldThreadingManager worldThreadingManager, UUID uUID) {
-        Entity entity = serverLevel.getEntity(uUID);
-        if (entity != null) {
-            return entity;
-        } else {
-            ServerLevel levelWithUUID = worldThreadingManager.getUUIDLevel(uUID, serverLevel);
-            if (levelWithUUID != null) {
-                worldThreadingManager.waitForExclusiveWorldAccess(false);
-                return levelWithUUID.getEntity(uUID);// TODO what if the entity changed dimensions in the meantime
-            }
+        return CrossDimensionLookup.lookup(
+                uUID,
+                () -> serverLevel.getEntity(uUID),
+                () -> {
+                    ServerLevel ownerLevel = worldThreadingManager.getUUIDLevel(uUID, serverLevel);
+                    if (ownerLevel == null) {
+                        return null;
+                    }
+                    return new CrossDimensionLookup.OwnerAccess<Entity>() {
+                        @Override
+                        public Entity lookup(UUID uuid) {
+                            return ownerLevel.getEntity(uuid);
+                        }
 
-            return null;
-        }
+                        @Override
+                        public boolean isInOwner(Entity entity) {
+                            return entity.level() == ownerLevel;
+                        }
+                    };
+                },
+                () -> worldThreadingManager.waitForExclusiveWorldAccess(false),
+                Entity::isRemoved
+        );
     }
 }

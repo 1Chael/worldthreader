@@ -33,6 +33,23 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 	@Unique
 	private WorldThreadingManager worldThreadingManager;
 
+	/**
+	 * Effective mode, read ONCE at server start and fixed for this server's
+	 * lifetime. `worldthreader:active` changes at runtime do not switch modes.
+	 * Per-server (not static), same pattern as the per-server debug flag.
+	 */
+	@Unique
+	private Boolean activeAtStart;
+
+	@Override
+	@Unique
+	public boolean worldthreader$activeAtStart() {
+		if (this.activeAtStart == null) {
+			this.activeAtStart = this.getGameRules().get(ModGameRules.ACTIVE);
+		}
+		return this.activeAtStart;
+	}
+
 
     @Override
     public void worldthreader$onLevelAddedOrRemoved() {
@@ -52,8 +69,10 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 			this.worldThreadingManager = null;
 		}
 
-		if (this.getGameRules().get(ModGameRules.ACTIVE)) {
+		if (this.worldthreader$activeAtStart()) {
 			this.worldThreadingManager = new WorldThreadingManager((MinecraftServer) (Object) this);
+			// The manager now exists, so it can receive the per-server debug flag.
+			ModGameRules.syncDebugFlag((MinecraftServer) (Object) this);
 		}
 	}
 
@@ -63,7 +82,13 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 			require = 1, allow = 1
 	)
 	private Iterable<ServerLevel> multiThreadWorldLoop(MinecraftServer instance) {
-		if (this.getGameRules().get(ModGameRules.ACTIVE) == (this.worldThreadingManager == null)) {
+		// `worldthreader:active` is read once at start. No per-tick reconstruction
+		// and no runtime termination because the live gamerule changed. `terminate`
+		// stays for shutdown, crash, and level add/remove.
+		if (!this.worldthreader$activeAtStart()) {
+			return this.getAllLevels();
+		}
+		if (this.worldThreadingManager == null) {
 			this.replaceWorldThreadingManager();
 		}
 
