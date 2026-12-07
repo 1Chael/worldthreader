@@ -2,6 +2,7 @@ package no2.worldthreader.common.thread;
 
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
@@ -23,6 +24,9 @@ public final class ExclusiveAccess {
     private final Ownership ownership;
 
     private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
+    // Read-only metrics; no new locks.
+    private final AtomicLong exclusiveHoldNanos = new AtomicLong();
+    private volatile long exclusiveAcquisitionStartNanos = 0L;
     private final Semaphore yieldingLevels = new Semaphore(0);
     private final Semaphore reacquireLevels = new Semaphore(0);
     private volatile boolean poisoned = false; // Fix B
@@ -37,6 +41,14 @@ public final class ExclusiveAccess {
         this.isWorldThread = isWorldThread;
         this.participant = participant;
         this.ownership = ownership;
+    }
+
+    private void accumulateExclusiveHold() {
+        long started = this.exclusiveAcquisitionStartNanos;
+        if (started > 0L) {
+            this.exclusiveHoldNanos.addAndGet(System.nanoTime() - started);
+            this.exclusiveAcquisitionStartNanos = 0L;
+        }
     }
 
     public boolean isParticipant(Thread thread) {
@@ -61,6 +73,14 @@ public final class ExclusiveAccess {
 
     public int threadsRequestingExclusiveWorldAccess() {
         return this.threadsRequestingExclusiveWorldAccess.get();
+    }
+
+    /** Total accumulated exclusive hold + currently-held interval; measurement only. */
+    public long exclusiveHoldNanos() {
+        long total = this.exclusiveHoldNanos.get();
+        long started = this.exclusiveAcquisitionStartNanos;
+        if (started > 0L) total += System.nanoTime() - started;
+        return total;
     }
 
     public int yieldingPermits() {
@@ -128,6 +148,7 @@ public final class ExclusiveAccess {
 
         this.threadWithExclusiveWorldAccess.set(currentThread);
         this.acquisitionStack = new Exception().getStackTrace(); // diagnostics
+        this.exclusiveAcquisitionStartNanos = System.nanoTime();
         this.ownership.setOwner(currentThread);
     }
 
@@ -135,6 +156,7 @@ public final class ExclusiveAccess {
         if (this.poisoned) { return; }
         Thread thread = this.threadWithExclusiveWorldAccess.get();
         if (thread != null && thread == Thread.currentThread()) {
+            this.accumulateExclusiveHold();
             this.ownership.resetOwnership();
             int threadsRequestingExclusiveAccess = this.threadsRequestingExclusiveWorldAccess.decrementAndGet();
             this.threadWithExclusiveWorldAccess.set(null);
@@ -157,6 +179,7 @@ public final class ExclusiveAccess {
 
     /** Fix B (not hot path): poison + release so parked threads wake and exit; reset request count. No bounded reclaim. */
     public void terminate() {
+        this.accumulateExclusiveHold();
         this.poisoned = true;
         this.threadsRequestingExclusiveWorldAccess.set(0);
         this.threadWithExclusiveWorldAccess.set(null);

@@ -10,6 +10,11 @@ public final class WorldThreadProgress {
     private final Thread thread;
     private volatile long lastProgressNanos = System.nanoTime();
     private volatile String phase = "INIT";
+    // Debug-gated metrics. Atomics only; no per-tick allocation. Cheap volatile
+    // updates also happen when debug=false, matching existing `touch` hot path;
+    // summaries are only emitted when worldthreader:debug=true.
+    private final java.util.concurrent.atomic.AtomicLong barrierWaitNanos = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong tickNanos = new java.util.concurrent.atomic.AtomicLong();
 
     public WorldThreadProgress(Thread thread) {
         this.thread = thread;
@@ -31,4 +36,9 @@ public final class WorldThreadProgress {
     public String phase() {
         return this.phase;
     }
+
+    public void addBarrierWaitNanos(long nanos) { if (nanos > 0) this.barrierWaitNanos.addAndGet(nanos); }
+    public void addTickNanos(long nanos) { if (nanos > 0) this.tickNanos.addAndGet(nanos); }
+    public long barrierWaitNanos() { return this.barrierWaitNanos.get(); }
+    public long tickNanos() { return this.tickNanos.get(); }
 }

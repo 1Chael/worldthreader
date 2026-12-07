@@ -102,6 +102,15 @@ public class ServerWorldTicking {
     }
 
     public static void tickThreaded(MinecraftServer server, WorldThreadingManager worldThreadingManager, ServerLevel serverLevel) {
+        long perDimensionTickStart = System.nanoTime();
+        try {
+            tickThreadedTimed(server, worldThreadingManager, serverLevel);
+        } finally {
+            worldThreadingManager.worldthreader$addTickNanos(Thread.currentThread(), System.nanoTime() - perDimensionTickStart);
+        }
+    }
+
+    private static void tickThreadedTimed(MinecraftServer server, WorldThreadingManager worldThreadingManager, ServerLevel serverLevel) {
         // TEST-ONLY external-exclusive probe (FaultInjection; inert unless enabled + phase=external-exclusive*).
         // Version-independent: does NOT depend on any Fix A code. No production behavior when disabled.
         worldthreader$maybeSpawnExternalExclusive(server, worldThreadingManager);

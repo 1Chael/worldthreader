@@ -56,6 +56,9 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
+	// Debug-only, once/minute metric summary. No per-tick allocation.
+	private final java.util.concurrent.atomic.AtomicLong lastMetricsSummaryNanos =
+			new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
 
     public final Object2ReferenceOpenHashMap<UUID, PlayerInfo> lastPlayerInfos = new Object2ReferenceOpenHashMap<>();
     private InterdimensionalEntityInfo interdimensionalEntityInfo;
@@ -113,6 +116,30 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		// so a world thread never observes a partially constructed manager (R-01).
 		// `startAll()` is the LAST statement of the constructor (safe-publication point).
 		this.worldThreadSet.startAll();
+	}
+
+	private void maybeMetricsSummary() {
+		if (!this.debug) return;
+		final long period = 60_000_000_000L;
+		long now = System.nanoTime();
+		long last = this.lastMetricsSummaryNanos.get();
+		if (now - last < period) return;
+		if (!this.lastMetricsSummaryNanos.compareAndSet(last, now)) return;
+
+		long barrierTotal = 0; long exclusiveTotal = 0; long tickTotal = 0;
+		StringBuilder perDim = new StringBuilder(128);
+		for (WorldThreadProgress p : this.progressByThread.values()) {
+			barrierTotal += p.barrierWaitNanos(); long t = p.tickNanos(); tickTotal += t;
+			if (perDim.length() > 0) perDim.append(',');
+			perDim.append(p.thread().getName()).append('=').append(t / 1_000_000);
+		}
+		try { exclusiveTotal = this.exclusiveAccess.exclusiveHoldNanos(); } catch (Throwable ignored) {}
+		WorldThreaderMod.LOGGER.info("Worldthreader metrics 60s barrierWaitMs={} exclusiveHoldMs={} perDimensionTickMs(total)={} perDimMs=[{}]",
+				barrierTotal / 1_000_000, exclusiveTotal / 1_000_000, tickTotal / 1_000_000, perDim);
+	}
+
+	public void worldthreader$addTickNanos(Thread t, long nanos) {
+		WorldThreadProgress p = this.progressByThread.get(t); if (p != null) p.addTickNanos(nanos);
 	}
 
 	public void worldthreader$markRunning(Thread t, String dimension) {
@@ -403,8 +430,12 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			int phase = phaser.getPhase();
 			this.worldthreader$touch("barrier-arrive");
 			phaser.arrive();
+			long waitStart = System.nanoTime();
 			int nextPhase = phaser.awaitAdvance(phase);
+			WorldThreadProgress progress = this.progressByThread.get(Thread.currentThread());
+			if (progress != null) progress.addBarrierWaitNanos(System.nanoTime() - waitStart);
 			this.worldthreader$touch("barrier-done");
+			this.maybeMetricsSummary();
 			return nextPhase;
 		} catch (Throwable t) {
 			this.safeHandleCrash(CrashReport.forThrowable(t, "Worldthreader barrier failed"), t);
