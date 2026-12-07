@@ -28,7 +28,13 @@ public final class StallWatchdog implements Runnable {
     }
 
     public record Snapshot(List<WorldThreadProgress> threads, BarrierState tickBarrier,
-                           BarrierState withinTickBarrier, ExclusiveState exclusive) {}
+                           BarrierState withinTickBarrier, ExclusiveState exclusive,
+                           List<WorldThreadHealth> health) {
+        public Snapshot(List<WorldThreadProgress> threads, BarrierState tickBarrier,
+                        BarrierState withinTickBarrier, ExclusiveState exclusive) {
+            this(threads, tickBarrier, withinTickBarrier, exclusive, List.of());
+        }
+    }
 
     @FunctionalInterface
     public interface SnapshotSource {
@@ -127,6 +133,18 @@ public final class StallWatchdog implements Runnable {
             sb.append("  (none)\n");
         } else {
             for (String s : stalled) sb.append(s).append('\n');
+        }
+        sb.append("-- per-thread health --\n");
+        List<WorldThreadHealth> health = snapshot.health();
+        if (health == null || health.isEmpty()) {
+            sb.append("  (none)\n");
+        } else {
+            for (WorldThreadHealth h : health) {
+                sb.append("  ").append(h.threadName()).append(" dimension=").append(h.dimension())
+                        .append(" state=").append(h.state());
+                if (h.lastException() != null) sb.append(" lastException=").append(h.lastException());
+                sb.append('\n');
+            }
         }
         sb.append("-- JDK findDeadlockedThreads --\n");
         if (deadlocked == null || deadlocked.length == 0) {

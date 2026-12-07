@@ -51,6 +51,9 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 	// Exclusive-access protocol delegated to no-Minecraft-type ExclusiveAccess (manager delegates; scoreboard + Fix A/B intact).
 	private final ExclusiveAccess exclusiveAccess;
 
+	// Read-only per-world-thread health for stall + crash reports. No new locks.
+	private final java.util.Map<Thread, WorldThreadHealth> healthByThread = new ConcurrentHashMap<>();
+
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
 
@@ -87,6 +90,9 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			});
 			this.worldThreadSet.register(worldThread, world.dimension(), worldThreadOwned);
 			this.progressByThread.put(worldThread, new WorldThreadProgress(worldThread));
+			this.healthByThread.put(worldThread,
+					new WorldThreadHealth(worldThread.getName(), world.dimension().identifier().toString(),
+							WorldThreadHealth.State.RUNNING, null));
 			this.tickBarrier.register();
 			this.withinTickBarrier.register();
 		}
@@ -107,6 +113,45 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		// so a world thread never observes a partially constructed manager (R-01).
 		// `startAll()` is the LAST statement of the constructor (safe-publication point).
 		this.worldThreadSet.startAll();
+	}
+
+	public void worldthreader$markRunning(Thread t, String dimension) {
+		if (this.healthByThread.containsKey(t)) {
+			this.healthByThread.put(t, new WorldThreadHealth(t.getName(), dimension, WorldThreadHealth.State.RUNNING, null));
+		}
+	}
+
+	public void worldthreader$markFailed(Thread t, Throwable e) {
+		WorldThreadHealth old = this.healthByThread.get(t);
+		if (old != null && old.state() != WorldThreadHealth.State.FAILED) {
+			String lastException = e == null ? "unknown" : e.getClass().getName()
+					+ (e.getMessage() == null ? "" : ": " + e.getMessage());
+			this.healthByThread.put(t, new WorldThreadHealth(old.threadName(), old.dimension(),
+					WorldThreadHealth.State.FAILED, lastException));
+		}
+	}
+
+	public void worldthreader$markTerminated(Thread t) {
+		WorldThreadHealth old = this.healthByThread.get(t);
+		if (old != null && old.state() != WorldThreadHealth.State.FAILED) {
+			this.healthByThread.put(t, new WorldThreadHealth(old.threadName(), old.dimension(),
+					WorldThreadHealth.State.TERMINATED, old.lastException()));
+		}
+	}
+
+	public java.util.List<WorldThreadHealth> worldthreader$health() {
+		return java.util.List.copyOf(this.healthByThread.values());
+	}
+
+	public String worldthreader$healthReport() {
+		StringBuilder sb = new StringBuilder(256);
+		for (WorldThreadHealth h : this.worldthreader$health()) {
+			sb.append("  ").append(h.threadName()).append(" dimension=").append(h.dimension())
+					.append(" state=").append(h.state());
+			if (h.lastException() != null) sb.append(" lastException=").append(h.lastException());
+			sb.append('\n');
+		}
+		return sb.toString();
 	}
 
 	/** Per-thread progress; no locks, no allocation. No-op on non-world threads. */
@@ -155,7 +200,8 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 						this.exclusiveAccess.yieldingPermits(),
 						this.exclusiveAccess.reacquirePermits(),
 						holderNotParticipant(),
-						formatAcquisitionStack()));
+						formatAcquisitionStack()),
+				this.worldthreader$health());
 	}
 
 	private boolean holderNotParticipant() {
@@ -465,10 +511,13 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 	public synchronized void handleCrash(CrashReport crashReport) {
 		if (this.crashReport == null) {
 			this.crashReport = crashReport;
+			try { this.worldthreader$markFailed(Thread.currentThread(), crashReport.getException()); } catch (Throwable ignored) {}
 			this.tickBarrier.forceTermination(); //Destroy the tick barrier to prevent all threads from entering a new tick and to wake up the main thread.
             //The main thread will call throwCrashReportIfPresent()
+			this.withinTickBarrier.forceTermination();
 			this.exclusiveAccess.terminate(); // Fix B
 		} else {
+			try { this.worldthreader$markFailed(Thread.currentThread(), crashReport.getException()); } catch (Throwable ignored) {}
 			this.crashReport.addCategory("Crashing while already crashing").setDetail("Crash Report", crashReport);
 		}
 	}
@@ -495,6 +544,14 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 				return !thread.isAlive();
 			});
 
+			// read-only per-thread health in crash reports
+			try {
+				CrashReportCategory healthCat = this.crashReport.addCategory("WorldThreader per-thread health");
+				healthCat.setDetail("States", this.worldthreader$healthReport());
+				for (WorldThreadHealth h : this.worldthreader$health()) {
+					healthCat.setDetail("Thread " + h.threadName(), h);
+				}
+			} catch (Throwable ignored) {}
 			if (!this.worldThreadSet.isEmpty()) {
 				CrashReportCategory levelThreadsNotFinishedGracefully = this.crashReport.addCategory("Level threads not finished gracefully");
 				this.worldThreadSet.forEach((thread, level) -> {

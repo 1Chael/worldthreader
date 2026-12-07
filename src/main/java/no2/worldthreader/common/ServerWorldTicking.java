@@ -29,6 +29,7 @@ public class ServerWorldTicking {
     public static void runWorldThread(MinecraftServer server, WorldThreadingManager worldThreadingManager, ServerLevel serverWorld, ThreadOwnedObject[] threadOwnedObjects) {
         Thread currentThread = Thread.currentThread();
         ThreadLocals.WORLD_THREAD_MINECRAFT_SERVER_ACCESS.set(server);
+        worldThreadingManager.worldthreader$markRunning(currentThread, serverWorld.dimension().identifier().toString());
         boolean continueMultithreading = true;
         try {
             while (continueMultithreading) {
@@ -55,11 +56,13 @@ public class ServerWorldTicking {
                 }
             }
         } catch (Throwable t) {
+            worldThreadingManager.worldthreader$markFailed(currentThread, t);
             try {
                 CrashReport crashReport = CrashReport.forThrowable(t, "Worldthreader world thread failed");
                 worldThreadingManager.handleCrash(crashReport);
             } catch (Throwable ignored) {}
         } finally {
+            worldThreadingManager.worldthreader$markTerminated(currentThread);
             try { worldThreadingManager.releaseLevel(); } catch (Throwable ignored) {}
             ThreadLocals.WORLD_THREAD_MINECRAFT_SERVER_ACCESS.remove();
         }

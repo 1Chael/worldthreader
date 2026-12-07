@@ -39,3 +39,5 @@ No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getL
 71-row mixin inventory generated; proposal doc; comparison complete; analysis only.
 
 - `BarrierFinally` + `WorldThreadingManager.barrier` + `ServerWorldTicking` `finally`; safe release/reacquire; red→green.
+
+- `WorldThreadHealth` RUNNING/FAILED/TERMINATED + lastException; stall + crash; mark lifecycle.
