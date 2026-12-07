@@ -97,6 +97,15 @@ public final class StallWatchdog implements Runnable {
      * One scan. Returns the report if anything is stalled/deadlocked, else {@code null}. Also
      * pushes to {@link #sink}. Package-visible for tests.
      */
+    /** Bounded-wait expiry report. Read-only; drives no game state. */
+    public String reportNow(String reason) {
+        Snapshot snapshot = this.source.snapshot();
+        if (snapshot == null) return null;
+        String report = renderReport(snapshot, List.of(reason), null);
+        try { this.sink.accept(report); } catch (Throwable ignored) {}
+        return report;
+    }
+
     public String scanOnce() {
         Snapshot snapshot = this.source.snapshot();
         if (snapshot == null) {

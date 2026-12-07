@@ -16,12 +16,15 @@ public final class ExclusiveAccess {
     public interface Ownership {
         void setOwner(Thread owner);
         void resetOwnership();
+        /** Bounded-wait expiry. Implementations drive existing crash + watchdog. */
+        default void onTimeout(String message) { throw new RuntimeException(message); }
     }
 
     private final IntSupplier numberOfLevels;
     private final Predicate<Thread> isWorldThread;
     private final Predicate<Thread> participant;
     private final Ownership ownership;
+    private volatile long timeoutNanos = 60_000_000_000L; // default 60s; configurable
 
     private final AtomicInteger threadsRequestingExclusiveWorldAccess = new AtomicInteger();
     // Read-only metrics; no new locks.
@@ -43,6 +46,10 @@ public final class ExclusiveAccess {
         this.ownership = ownership;
     }
 
+    public boolean isParticipant(Thread thread) {
+        return this.participant.test(thread);
+    }
+
     private void accumulateExclusiveHold() {
         long started = this.exclusiveAcquisitionStartNanos;
         if (started > 0L) {
@@ -51,8 +58,14 @@ public final class ExclusiveAccess {
         }
     }
 
-    public boolean isParticipant(Thread thread) {
-        return this.participant.test(thread);
+    public void setTimeoutNanos(long timeoutNanos) { this.timeoutNanos = Math.max(1L, timeoutNanos); }
+    public long timeoutNanos() { return this.timeoutNanos; }
+
+    private void expired(String where) {
+        String message = "Worldthreader bounded wait expired at " + where
+                + " after " + (this.timeoutNanos / 1_000_000_000L) + "s";
+        this.ownership.onTimeout(message); // must drive existing crash; never return to continue
+        throw new RuntimeException(message); // never continue silently
     }
 
     public boolean isWorldThread(Thread thread) {
@@ -116,7 +129,14 @@ public final class ExclusiveAccess {
                 return;
             }
         }
-        this.reacquireLevels.acquireUninterruptibly();
+        boolean acquired;
+        try {
+            acquired = this.reacquireLevels.tryAcquire(1, this.timeoutNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            expired("reacquireLevel interrupted"); return;
+        }
+        if (!acquired) { expired("reacquireLevel"); return; }
         if (this.poisoned) { return; } // wake-then-check on poison
     }
 
@@ -142,7 +162,14 @@ public final class ExclusiveAccess {
         }
 
         if (toAcquire > 0) {
-            this.yieldingLevels.acquireUninterruptibly(toAcquire);
+            boolean acquired;
+            try {
+                acquired = this.yieldingLevels.tryAcquire(toAcquire, this.timeoutNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                expired("waitForExclusiveWorldAccess interrupted"); return;
+            }
+            if (!acquired) { expired("waitForExclusiveWorldAccess"); return; }
         }
         if (this.poisoned) { return; }
 

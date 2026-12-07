@@ -56,6 +56,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 
 	private boolean isMultiThreadedPhase = false;
 	private CrashReport crashReport;
+	private volatile long barrierWaitTimeoutNanos = 60_000_000_000L; // default 60s
 	// Debug-only, once/minute metric summary. No per-tick allocation.
 	private final java.util.concurrent.atomic.AtomicLong lastMetricsSummaryNanos =
 			new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
@@ -378,6 +379,24 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		return worldThreadingManager != null && worldThreadingManager.isMultiThreadedPhase() && worldThreadingManager.isWorldThreadOf(world);
 	}
 
+	public void setBarrierWaitTimeoutSeconds(long seconds) {
+		long safeSeconds = Math.max(1L, seconds); long timeoutNanos = safeSeconds * 1_000_000_000L;
+		this.barrierWaitTimeoutNanos = timeoutNanos;
+		try { this.exclusiveAccess.setTimeoutNanos(timeoutNanos); } catch (Throwable ignored) {}
+	}
+	public long barrierWaitTimeoutNanos() { return this.barrierWaitTimeoutNanos; }
+
+	private void barrierExpired(Phaser phaser, String reason) {
+		String which = phaser == this.tickBarrier ? "tickBarrier"
+				: phaser == this.withinTickBarrier ? "withinTickBarrier" : "barrier";
+		String message = "Worldthreader bounded wait expired " + reason + " at " + which
+				+ " after " + (this.barrierWaitTimeoutNanos / 1_000_000_000L) + "s";
+		try { if (this.watchdog != null) this.watchdog.reportNow(message); } catch (Throwable ignored) {}
+		java.util.concurrent.TimeoutException timeout = new java.util.concurrent.TimeoutException(message);
+		this.safeHandleCrash(CrashReport.forThrowable(timeout, "Worldthreader bounded wait expired"), timeout);
+		throw new RuntimeException(message, timeout);
+	}
+
 	public int tickBarrier() {
 		return this.barrier(this.tickBarrier);
 	}
@@ -431,7 +450,18 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			this.worldthreader$touch("barrier-arrive");
 			phaser.arrive();
 			long waitStart = System.nanoTime();
-			int nextPhase = phaser.awaitAdvance(phase);
+			int nextPhase;
+			try {
+				nextPhase = phaser.awaitAdvanceInterruptibly(phase,
+						this.barrierWaitTimeoutNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				this.barrierExpired(phaser, "barrier interrupted");
+				throw new RuntimeException("barrier interrupted"); // unreachable
+			} catch (java.util.concurrent.TimeoutException timeout) {
+				this.barrierExpired(phaser, "barrier wait timeout");
+				throw new RuntimeException(timeout); // unreachable
+			}
 			WorldThreadProgress progress = this.progressByThread.get(Thread.currentThread());
 			if (progress != null) progress.addBarrierWaitNanos(System.nanoTime() - waitStart);
 			this.worldthreader$touch("barrier-done");
@@ -496,6 +526,14 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			WorldThreaderMod.LOGGER.info("Total threads requesting exclusive world access: {}", this.exclusiveAccess.threadsRequestingExclusiveWorldAccess());
         }
     }
+
+	@Override
+	public void onTimeout(String message) {
+		try { if (this.watchdog != null) this.watchdog.reportNow(message); } catch (Throwable ignored) {}
+		java.util.concurrent.TimeoutException timeout = new java.util.concurrent.TimeoutException(message);
+		this.handleCrash(CrashReport.forThrowable(timeout, "Worldthreader bounded wait expired"));
+		throw new RuntimeException(message, timeout); // never return to continue
+	}
 
 	@Override
 	public void setOwner(Thread currentThread) {

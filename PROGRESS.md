@@ -43,3 +43,5 @@ No WT change. Branch `fix/stale-player-after-dimension-change`. `PlayerData.getL
 - `WorldThreadHealth` RUNNING/FAILED/TERMINATED + lastException; stall + crash; mark lifecycle.
 
 - debug metrics: barrier wait, exclusive hold, per-dim tick; once/min debug; atomic; no per-tick.
+
+- `worldthreader:bounded_wait_seconds` default60; barrier + exclusive tryAcquire timeout; watchdog + handleCrash; no silent.
