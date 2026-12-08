@@ -35,7 +35,7 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 
 	/**
 	 * Effective mode, read ONCE at server start and fixed for this server's
-	 * lifetime. `worldthreader:active` changes at runtime do not switch modes.
+	 * lifetime. `activeAtStart` changes at runtime do not switch modes.
 	 * Per-server (not static), same pattern as the per-server debug flag.
 	 */
 	@Unique
@@ -146,7 +146,7 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 			require = 1, allow = 1
 	)
 	private Iterable<ServerLevel> multiThreadWorldLoop(MinecraftServer instance) {
-		// `worldthreader:active` is read once at start. No per-tick reconstruction
+		// `activeAtStart` is read once at start. No per-tick reconstruction
 		// and no runtime termination because the live gamerule changed. `terminate`
 		// stays for shutdown, crash, and level add/remove.
 		if (!this.worldthreader$activeAtStart()) {
@@ -155,8 +155,6 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 		if (this.worldThreadingManager == null) {
 			this.replaceWorldThreadingManager();
 		}
-
-        no2.worldthreader.common.WorldThreaderConfig.syncManager((MinecraftServer) (Object) this);
 
 		if (this.worldThreadingManager == null) {
 			return this.getAllLevels();

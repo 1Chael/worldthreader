@@ -56,6 +56,8 @@ class WorldThreaderConfigTest {
         String modRules = Files.readString(Path.of("src/main/java/no2/worldthreader/init/ModGameRules.java"));
         assertFalse(modRules.contains("\"debug\""));
         assertFalse(modRules.contains("\"bounded_wait_seconds\""));
-        assertTrue(modRules.contains("ModGameRules.ACTIVE") == false || modRules.contains("deprecated")); // placeholder replaced below
+        assertFalse(modRules.contains("DEBUG ="));
+        assertFalse(modRules.contains("BOUNDED_WAIT_SECONDS"));
+        assertTrue(modRules.contains("@Deprecated"), "legacy active read-only migration registration if kept");
     }
 }

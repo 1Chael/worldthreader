@@ -33,8 +33,8 @@ import static no2.worldthreader.init.ModGameRules.INITIAL_FALSE;
 public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 
 	/**
-	 * Per-server debug flag. It is synchronized from the {@code worldthreader:debug} game rule on
-	 * the main thread before the parallel phase and read by the dimension threads, hence
+	 * Per-server debug flag. Set through `/worldthreader debug`, saved for next start, read by
+	 * dimension threads, hence
 	 * {@code volatile}. Deliberately not static: a restarted integrated server or several server
 	 * instances must not share debug state.
 	 */
@@ -138,11 +138,6 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		WorldThreaderMod.LOGGER.info("Worldthreader metrics 60s\n{}", statsReport(null));
 	}
 
-	/** Legacy progress counters; per-dimension rendering uses {@link DimensionStats}. */
-	public void worldthreader$addTickNanos(Thread t, long nanos) {
-		WorldThreadProgress p = this.progressByThread.get(t); if (p != null) p.addTickNanos(nanos);
-	}
-
 	/** Called only by owning world thread; no allocation. */
 	public void statsBeginTick(Thread thread) {
 		TickTiming timing = this.tickTimingByThread.get(thread);
@@ -170,8 +165,6 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 	private void addBarrierWait(Thread thread, long nanos) {
 		TickTiming timing = this.tickTimingByThread.get(thread);
 		if (timing != null && nanos > 0) timing.barrierWaitNanos += nanos;
-		WorldThreadProgress progress = this.progressByThread.get(thread);
-		if (progress != null) progress.addBarrierWaitNanos(nanos); // legacy; rendering uses DimensionStats
 	}
 
 	private void addExclusiveWait(Thread thread, long nanos) {
@@ -275,7 +268,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			try {
 				java.nio.file.Path out = crashReportsDir.resolve("worldthreader-stall-" + System.currentTimeMillis() + ".txt");
 				this.lastStallReportPath = out;
-				java.nio.file.Files.writeString(out, report);
+				java.nio.file.Files.writeString(out, report + "\n\n=== Worldthreader per-dimension stats ===\n" + statsReport(null));
 				// ONE line only; full report lives in `out`.
 				String firstThread = "unknown"; long noProgressSec = thresholdNanos / 1_000_000_000L;
 				for (WorldThreadProgress p : watchdogSnapshot().threads()) {
