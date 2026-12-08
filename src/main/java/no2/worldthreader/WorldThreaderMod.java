@@ -1,8 +1,10 @@
 package no2.worldthreader;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLevelEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import no2.worldthreader.commands.WorldThreaderCommand;
 import no2.worldthreader.common.StartupCompatReport;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.Blocks;
@@ -21,6 +23,8 @@ public class WorldThreaderMod implements ModInitializer {
 	public void onInitialize() {
 		ModGameRules.registerGameRules();
 
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> WorldThreaderCommand.register(dispatcher));
+
         ServerLevelEvents.LOAD.register((server, world) -> ((MinecraftServerExtended) server).worldthreader$onLevelAddedOrRemoved());
         ServerLevelEvents.UNLOAD.register((server, world) -> ((MinecraftServerExtended) server).worldthreader$onLevelAddedOrRemoved());
         // Read-only startup compatibility report; never changes behavior.
@@ -28,7 +32,7 @@ public class WorldThreaderMod implements ModInitializer {
 	}
 
 	public static void initializeBeforeThreading(MinecraftServer server) {
-		ModGameRules.syncDebugFlag(server);
+		no2.worldthreader.common.WorldThreaderConfig.syncManager(server);
 		((BeforeThreadingInitialization) Blocks.CARVED_PUMPKIN).worldthreader$initBeforeThreading(server);
 		((BeforeThreadingInitialization) Blocks.END_PORTAL_FRAME).worldthreader$initBeforeThreading(server);
 		((BeforeThreadingInitialization) Blocks.WITHER_SKELETON_SKULL).worldthreader$initBeforeThreading(server);
