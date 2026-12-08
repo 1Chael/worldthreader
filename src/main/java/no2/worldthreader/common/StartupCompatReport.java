@@ -35,6 +35,20 @@ public final class StartupCompatReport {
 
     private StartupCompatReport() {}
 
+    /** Risky mods loaded; reuses configured risky list + matching. Read-only. */
+    public static List<String> riskyLoaded() {
+        List<String> risky = riskyList();
+        List<ModContainer> loaded = new ArrayList<>(FabricLoader.getInstance().getAllMods());
+        List<String> out = new ArrayList<>();
+        for (ModContainer mod : loaded) {
+            ModMetadata md = mod.getMetadata();
+            String id = md.getId();
+            String name = md.getName();
+            if (matchesRisky(risky, id, name)) out.add(id + " (" + name + ") " + md.getVersion().getFriendlyString());
+        }
+        return out;
+    }
+
     public static void write(MinecraftServer server) {
         try {
             StringBuilder sb = new StringBuilder(4096);
@@ -49,9 +63,9 @@ public final class StartupCompatReport {
             sb.append("effectiveMode=").append(effective).append('\n');
             sb.append("savedGameruleDiffers=").append(effective != saved).append('\n');
             if (effective != saved) {
-                sb.append("note=saved worldthreader:active differs from effective start-time mode; effective wins, restart to apply\n");
+                sb.append("note=saved activeAtStart differs from effective start-time mode; effective wins, restart to apply\n");
             }
-            sb.append("activeSemantics=worldthreader:active read once at server start; runtime changes take effect after restart\n");
+            sb.append("activeSemantics=activeAtStart read once at server start; runtime changes take effect after restart\n");
             sb.append("debug=").append(debug(server)).append('\n');
 
             // Risky mods
@@ -133,16 +147,25 @@ public final class StartupCompatReport {
             if (server instanceof no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended ext) {
                 return ext.worldthreader$activeAtStart();
             }
-            return server.getGameRules().get(no2.worldthreader.init.ModGameRules.ACTIVE);
+            if (server instanceof no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended ext) {
+                return ext.worldthreader$getConfig().activeAtStart();
+            }
+            return false;
         } catch (Throwable ignored) { return false; }
     }
 
     private static boolean savedActive(MinecraftServer server) {
-        try { return server.getGameRules().get(no2.worldthreader.init.ModGameRules.ACTIVE); } catch (Throwable ignored) { return false; }
+        try {
+            return server instanceof no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended ext
+                    && ext.worldthreader$getConfig().activeAtStart();
+        } catch (Throwable ignored) { return false; }
     }
 
     private static boolean debug(MinecraftServer server) {
-        try { return server.getGameRules().get(no2.worldthreader.init.ModGameRules.DEBUG); } catch (Throwable ignored) { return false; }
+        try {
+            return server instanceof no2.worldthreader.common.mixin_support.interfaces.MinecraftServerExtended ext
+                    && ext.worldthreader$isDebug();
+        } catch (Throwable ignored) { return false; }
     }
 
     private static String safeMinecraftVersion(MinecraftServer server) {

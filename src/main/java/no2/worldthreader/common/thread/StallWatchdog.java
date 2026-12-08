@@ -48,7 +48,7 @@ public final class StallWatchdog implements Runnable {
 
     private final SnapshotSource source;
     private final ReportSink sink;
-    private final long thresholdNanos;
+    private volatile long thresholdNanos;
     private final long pollIntervalMillis;
     private final ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -64,6 +64,8 @@ public final class StallWatchdog implements Runnable {
         this.thresholdNanos = thresholdNanos;
         this.pollIntervalMillis = pollIntervalMillis;
     }
+
+    public void setThresholdNanos(long thresholdNanos) { this.thresholdNanos = Math.max(1L, thresholdNanos); }
 
     public void start() {
         if (this.running.compareAndSet(false, true)) {

@@ -41,15 +41,79 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 	@Unique
 	private Boolean activeAtStart;
 
+	@Unique
+	private boolean worldthreader$debug = no2.worldthreader.init.ModGameRules.INITIAL_FALSE;
+
+	@Unique
+	private no2.worldthreader.common.WorldThreaderConfig worldthreader$config;
+
+	@Unique
+	private long worldthreader$mainTickStartedNanos;
+	@Unique
+	private long worldthreader$mainWaitingNanos;
+	@Unique
+	private boolean worldthreader$mainTickMultithreaded;
+
 	@Override
 	@Unique
 	public boolean worldthreader$activeAtStart() {
 		if (this.activeAtStart == null) {
-			this.activeAtStart = this.getGameRules().get(ModGameRules.ACTIVE);
+			this.activeAtStart = worldthreader$getConfig().activeAtStart();
 		}
 		return this.activeAtStart;
 	}
 
+	@Override
+	@Unique
+	public no2.worldthreader.common.WorldThreaderConfig worldthreader$getConfig() {
+		if (this.worldthreader$config == null) {
+			this.worldthreader$config = no2.worldthreader.common.WorldThreaderConfig.load((MinecraftServer) (Object) this);
+		}
+		return this.worldthreader$config;
+	}
+
+	@Override
+	@Unique
+	public boolean worldthreader$isDebug() {
+		WorldThreadingManager manager = this.worldThreadingManager;
+		return manager != null ? manager.isDebug() : this.worldthreader$debug;
+	}
+
+	@Override
+	@Unique
+	public void worldthreader$setDebug(boolean debug) {
+		this.worldthreader$debug = debug;
+		WorldThreadingManager manager = this.worldThreadingManager;
+		if (manager != null) manager.setDebug(debug);
+		worldthreader$getConfig().setDebug(debug);
+		worldthreader$getConfig().save();
+	}
+
+
+    @Inject(method = "tickChildren(Ljava/util/function/BooleanSupplier;)V", at = @At("HEAD"))
+    public void worldthreader$statsMainTickStart(CallbackInfo ci) {
+        this.worldthreader$mainTickStartedNanos = System.nanoTime();
+        this.worldthreader$mainWaitingNanos = 0L;
+        this.worldthreader$mainTickMultithreaded = false;
+    }
+
+    @Inject(method = "tickChildren(Ljava/util/function/BooleanSupplier;)V", at = @At("RETURN"))
+    public void worldthreader$statsMainTickEnd(CallbackInfo ci) {
+        if (!this.worldthreader$mainTickMultithreaded) return;
+        WorldThreadingManager manager = this.worldThreadingManager;
+        if (manager == null) return;
+        long totalNanos = Math.max(0L, System.nanoTime() - this.worldthreader$mainTickStartedNanos);
+        long waitingNanos = Math.min(totalNanos, Math.max(0L, this.worldthreader$mainWaitingNanos));
+        manager.recordMainTick(waitingNanos, totalNanos - waitingNanos);
+    }
+
+    @Unique
+    private int worldthreader$mainBarrier(WorldThreadingManager manager) {
+        long start = System.nanoTime();
+        int result = manager.tickBarrier();
+        this.worldthreader$mainWaitingNanos += Math.max(0L, System.nanoTime() - start);
+        return result;
+    }
 
     @Override
     public void worldthreader$onLevelAddedOrRemoved() {
@@ -71,8 +135,8 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 
 		if (this.worldthreader$activeAtStart()) {
 			this.worldThreadingManager = new WorldThreadingManager((MinecraftServer) (Object) this);
-			// The manager now exists, so it can receive the per-server debug flag.
-			ModGameRules.syncDebugFlag((MinecraftServer) (Object) this);
+			this.worldthreader$debug = worldthreader$getConfig().debug();
+			no2.worldthreader.common.WorldThreaderConfig.syncManager((MinecraftServer) (Object) this);
 		}
 	}
 
@@ -92,7 +156,7 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 			this.replaceWorldThreadingManager();
 		}
 
-        ModGameRules.syncDebugFlag((MinecraftServer) (Object) this);
+        no2.worldthreader.common.WorldThreaderConfig.syncManager((MinecraftServer) (Object) this);
 
 		if (this.worldThreadingManager == null) {
 			return this.getAllLevels();
@@ -103,13 +167,14 @@ public abstract class MinecraftServerMixin implements MinecraftServerExtended {
 
 		//Start of tick barrier
 		this.worldThreadingManager.setMultiThreadedPhase(true);
-		this.worldThreadingManager.tickBarrier();
+		this.worldthreader$mainTickMultithreaded = true;
+		worldthreader$mainBarrier(this.worldThreadingManager);
 
 		//The world threads do work here in parallel
 		// See Redirect target
 
 		//End of tick barrier
-		this.worldThreadingManager.tickBarrier();
+		worldthreader$mainBarrier(this.worldThreadingManager);
 		try {
 			this.worldThreadingManager.throwCrashIfPresent();
 		} finally {

@@ -45,7 +45,13 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 	private final Phaser withinTickBarrier;
 	private final WorldThreadSet worldThreadSet;
 	private final java.util.Map<Thread, WorldThreadProgress> progressByThread = new java.util.concurrent.ConcurrentHashMap<>();
+	private final java.util.Map<Thread, DimensionStats> statsByThread = new ConcurrentHashMap<>();
+	private final java.util.Map<Thread, TickTiming> tickTimingByThread = new ConcurrentHashMap<>();
+	private final RollingWindow mainWaitingForWorldThreads = new RollingWindow(RollingWindow.DEFAULT_CAPACITY);
+	private final RollingWindow mainOwnWork = new RollingWindow(RollingWindow.DEFAULT_CAPACITY);
 	private volatile StallWatchdog watchdog;
+	private volatile java.nio.file.Path lastStallReportPath;
+	private volatile long watchdogThresholdNanos = 15_000_000_000L;
 
 
 	// Exclusive-access protocol delegated to no-Minecraft-type ExclusiveAccess (manager delegates; scoreboard + Fix A/B intact).
@@ -94,6 +100,9 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			});
 			this.worldThreadSet.register(worldThread, world.dimension(), worldThreadOwned);
 			this.progressByThread.put(worldThread, new WorldThreadProgress(worldThread));
+			String dimension = world.dimension().identifier().toString();
+			this.statsByThread.put(worldThread, new DimensionStats(dimension, worldThread.getName()));
+			this.tickTimingByThread.put(worldThread, new TickTiming());
 			this.healthByThread.put(worldThread,
 					new WorldThreadHealth(worldThread.getName(), world.dimension().identifier().toString(),
 							WorldThreadHealth.State.RUNNING, null));
@@ -109,7 +118,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		// Low-overhead, report-only stall watchdog. No behavior change on a healthy server.
 		try {
 			java.nio.file.Path crashReports = this.server.getServerDirectory().resolve("crash-reports");
-			this.startWatchdog(15_000_000_000L, 1000L, crashReports);
+			this.startWatchdog(this.watchdogThresholdNanos, 1000L, crashReports);
 		} catch (Throwable ignored) {
 			// watchdog must never affect gameplay
 		}
@@ -126,21 +135,84 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		long last = this.lastMetricsSummaryNanos.get();
 		if (now - last < period) return;
 		if (!this.lastMetricsSummaryNanos.compareAndSet(last, now)) return;
-
-		long barrierTotal = 0; long exclusiveTotal = 0; long tickTotal = 0;
-		StringBuilder perDim = new StringBuilder(128);
-		for (WorldThreadProgress p : this.progressByThread.values()) {
-			barrierTotal += p.barrierWaitNanos(); long t = p.tickNanos(); tickTotal += t;
-			if (perDim.length() > 0) perDim.append(',');
-			perDim.append(p.thread().getName()).append('=').append(t / 1_000_000);
-		}
-		try { exclusiveTotal = this.exclusiveAccess.exclusiveHoldNanos(); } catch (Throwable ignored) {}
-		WorldThreaderMod.LOGGER.info("Worldthreader metrics 60s barrierWaitMs={} exclusiveHoldMs={} perDimensionTickMs(total)={} perDimMs=[{}]",
-				barrierTotal / 1_000_000, exclusiveTotal / 1_000_000, tickTotal / 1_000_000, perDim);
+		WorldThreaderMod.LOGGER.info("Worldthreader metrics 60s\n{}", statsReport(null));
 	}
 
+	/** Legacy progress counters; per-dimension rendering uses {@link DimensionStats}. */
 	public void worldthreader$addTickNanos(Thread t, long nanos) {
 		WorldThreadProgress p = this.progressByThread.get(t); if (p != null) p.addTickNanos(nanos);
+	}
+
+	/** Called only by owning world thread; no allocation. */
+	public void statsBeginTick(Thread thread) {
+		TickTiming timing = this.tickTimingByThread.get(thread);
+		if (timing == null) return;
+		timing.reset();
+		timing.startedNanos = System.nanoTime();
+	}
+
+	/** Completes one tick. Compute excludes barrier waits. */
+	public void statsEndTick(Thread thread) {
+		TickTiming timing = this.tickTimingByThread.get(thread);
+		if (timing == null || timing.startedNanos <= 0L) return;
+		long totalNanos = Math.max(0L, System.nanoTime() - timing.startedNanos);
+		long barrierNanos = Math.min(totalNanos, Math.max(0L, timing.barrierWaitNanos));
+		long exclusiveWaitNanos = Math.max(0L, timing.exclusiveWaitNanos);
+		long exclusiveHoldNanos = Math.max(0L, timing.exclusiveHoldNanos);
+		long computeNanos = Math.max(0L, totalNanos - barrierNanos);
+		DimensionStats stats = this.statsByThread.get(thread);
+		if (stats != null) stats.recordTick(computeNanos, barrierNanos, exclusiveWaitNanos, exclusiveHoldNanos);
+		timing.reset();
+	}
+
+	public void statsCancelTick(Thread thread) { TickTiming t=this.tickTimingByThread.get(thread); if(t!=null)t.reset(); }
+
+	private void addBarrierWait(Thread thread, long nanos) {
+		TickTiming timing = this.tickTimingByThread.get(thread);
+		if (timing != null && nanos > 0) timing.barrierWaitNanos += nanos;
+		WorldThreadProgress progress = this.progressByThread.get(thread);
+		if (progress != null) progress.addBarrierWaitNanos(nanos); // legacy; rendering uses DimensionStats
+	}
+
+	private void addExclusiveWait(Thread thread, long nanos) {
+		TickTiming timing = this.tickTimingByThread.get(thread);
+		if (timing != null && nanos > 0) timing.exclusiveWaitNanos += nanos;
+	}
+
+	public java.util.List<DimensionStats.Snapshot> statsSnapshot() {
+		java.util.List<DimensionStats.Snapshot> snapshots = new java.util.ArrayList<>(this.statsByThread.size());
+		long now = System.nanoTime();
+		for (java.util.Map.Entry<Thread, DimensionStats> entry : this.statsByThread.entrySet()) {
+			WorldThreadProgress progress = this.progressByThread.get(entry.getKey());
+			String phase = progress == null ? "UNKNOWN" : progress.phase();
+			long sinceProgress = progress == null ? 0L : Math.max(0L, now - progress.lastProgressNanos());
+			snapshots.add(entry.getValue().snapshot(phase, sinceProgress));
+		}
+		return snapshots;
+	}
+
+	public DimensionStatsRenderer.MainSnapshot mainStatsSnapshot() {
+		return new DimensionStatsRenderer.MainSnapshot(this.mainWaitingForWorldThreads.snapshot(), this.mainOwnWork.snapshot());
+	}
+
+	/** Called only by main server thread; no allocation. */
+	public void recordMainTick(long waitingNanos, long ownWorkNanos) {
+		this.mainWaitingForWorldThreads.add(Math.max(0L, waitingNanos));
+		this.mainOwnWork.add(Math.max(0L, ownWorkNanos));
+	}
+
+	public String statsReport(String dimension) {
+		return DimensionStatsRenderer.render(statsSnapshot(), mainStatsSnapshot(), dimension);
+	}
+
+	public void resetStats() {
+		for (DimensionStats stats : this.statsByThread.values()) stats.reset();
+		this.mainWaitingForWorldThreads.reset(); this.mainOwnWork.reset();
+	}
+
+	private static final class TickTiming {
+		long startedNanos; long barrierWaitNanos; long exclusiveWaitNanos; long exclusiveHoldNanos; long exclusiveAcquiredNanos;
+		void reset() { this.startedNanos=0; this.barrierWaitNanos=0; this.exclusiveWaitNanos=0; this.exclusiveHoldNanos=0; this.exclusiveAcquiredNanos=0; }
 	}
 
 	public void worldthreader$markRunning(Thread t, String dimension) {
@@ -194,6 +266,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		if (this.watchdog != null) {
 			return;
 		}
+		this.watchdogThresholdNanos = Math.max(1L, thresholdNanos);
 		try {
 			java.nio.file.Files.createDirectories(crashReportsDir);
 		} catch (Exception ignored) {
@@ -201,6 +274,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 		this.watchdog = new StallWatchdog(this::watchdogSnapshot, (report) -> {
 			try {
 				java.nio.file.Path out = crashReportsDir.resolve("worldthreader-stall-" + System.currentTimeMillis() + ".txt");
+				this.lastStallReportPath = out;
 				java.nio.file.Files.writeString(out, report);
 				// ONE line only; full report lives in `out`.
 				String firstThread = "unknown"; long noProgressSec = thresholdNanos / 1_000_000_000L;
@@ -218,6 +292,16 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			}
 		}, thresholdNanos, pollMillis);
 		this.watchdog.start();
+	}
+
+	public long watchdogThresholdNanos() { return this.watchdogThresholdNanos; }
+	public String lastStallReportPath() { return this.lastStallReportPath == null ? null : this.lastStallReportPath.toString(); }
+
+	public void setWatchdogThresholdSeconds(long seconds) {
+		long safeSeconds = Math.max(1L, seconds);
+		this.watchdogThresholdNanos = safeSeconds * 1_000_000_000L;
+		StallWatchdog w = this.watchdog;
+		if (w != null) w.setThresholdNanos(this.watchdogThresholdNanos);
 	}
 
 	public void stopWatchdog() {
@@ -473,8 +557,7 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 				this.barrierExpired(phaser, "barrier wait timeout");
 				throw new RuntimeException(timeout); // unreachable
 			}
-			WorldThreadProgress progress = this.progressByThread.get(Thread.currentThread());
-			if (progress != null) progress.addBarrierWaitNanos(System.nanoTime() - waitStart);
+			addBarrierWait(Thread.currentThread(), System.nanoTime() - waitStart);
 			this.worldthreader$touch("barrier-done");
 			this.maybeMetricsSummary();
 			return nextPhase;
@@ -483,10 +566,12 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			throw t;
 		} finally {
 			if (reacquire) {
+				long reacquireStart = System.nanoTime();
 				try { this.reacquireLevel(); } catch (Throwable t) {
 					this.safeHandleCrash(CrashReport.forThrowable(t, "Worldthreader barrier reacquire failed"), t);
 					throw t;
 				}
+				addExclusiveWait(Thread.currentThread(), System.nanoTime() - reacquireStart);
 			}
 		}
 	}
@@ -530,7 +615,13 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
 			// Reentrant; but still route through core to preserve exact semantics.
 		}
 
+		long exclusiveStartNanos = System.nanoTime();
 		this.exclusiveAccess.waitForExclusiveWorldAccess(noDebug);
+		addExclusiveWait(currentThread, System.nanoTime() - exclusiveStartNanos);
+		TickTiming timing = this.tickTimingByThread.get(currentThread);
+		if (this.exclusiveAccess.exclusiveHolder() == currentThread && timing != null && timing.exclusiveAcquiredNanos == 0L) {
+			timing.exclusiveAcquiredNanos = System.nanoTime();
+		}
 		//Now we have exclusive world access (or reentrant no-op); ownership set by ExclusiveAccess.Ownership.
 		if (this.debug) {
 			WorldThreaderMod.LOGGER.info("Thread {} has acquired exclusive world access", currentThread.getName());
@@ -577,10 +668,17 @@ public class WorldThreadingManager implements ExclusiveAccess.Ownership {
     }
 
     public void tryGiveAwayExclusiveWorldAccess() {
-		boolean wasHolder = this.exclusiveAccess.exclusiveHolder() == Thread.currentThread();
+		Thread currentThread = Thread.currentThread();
+		boolean wasHolder = this.exclusiveAccess.exclusiveHolder() == currentThread;
 		Thread thread = this.exclusiveAccess.exclusiveHolder();
 		int before = this.exclusiveAccess.threadsRequestingExclusiveWorldAccess();
 		this.exclusiveAccess.tryGiveAwayExclusiveWorldAccess();
+		TickTiming timing = this.tickTimingByThread.get(currentThread);
+		if (wasHolder && timing != null && timing.exclusiveAcquiredNanos > 0L) {
+			long holdNanos = Math.max(0L, System.nanoTime() - timing.exclusiveAcquiredNanos);
+			timing.exclusiveHoldNanos += holdNanos;
+			timing.exclusiveAcquiredNanos = 0L;
+		}
 		if (wasHolder && this.debug) {
 			WorldThreaderMod.LOGGER.info("Thread {} releasing exclusive world access", thread != null ? thread.getName() : "?");
 			WorldThreaderMod.LOGGER.info("Other threads waiting for exclusive world access: {}", before - 1);

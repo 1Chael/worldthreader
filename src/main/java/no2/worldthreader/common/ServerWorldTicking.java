@@ -35,7 +35,9 @@ public class ServerWorldTicking {
             while (continueMultithreading) {
                 //Start of tick barrier
                 FaultInjection.maybeThrow("before-first-barrier", serverWorld.dimension().identifier().toString());
+                worldThreadingManager.statsBeginTick(currentThread); // stats tick; no allocation
                 if (worldThreadingManager.tickBarrier() < 0) {
+                    worldThreadingManager.statsCancelTick(currentThread);
                     continueMultithreading = false;
                 } else {
                     Thread mainThread = ((ThreadOwnedObject) serverWorld).worldthreader$getOwningThread();
@@ -53,6 +55,7 @@ public class ServerWorldTicking {
                     if (worldThreadingManager.tickBarrier() < 0) {
                         continueMultithreading = false;
                     }
+                    worldThreadingManager.statsEndTick(currentThread);
                 }
             }
         } catch (Throwable t) {
@@ -102,12 +105,7 @@ public class ServerWorldTicking {
     }
 
     public static void tickThreaded(MinecraftServer server, WorldThreadingManager worldThreadingManager, ServerLevel serverLevel) {
-        long perDimensionTickStart = System.nanoTime();
-        try {
-            tickThreadedTimed(server, worldThreadingManager, serverLevel);
-        } finally {
-            worldThreadingManager.worldthreader$addTickNanos(Thread.currentThread(), System.nanoTime() - perDimensionTickStart);
-        }
+        tickThreadedTimed(server, worldThreadingManager, serverLevel);
     }
 
     private static void tickThreadedTimed(MinecraftServer server, WorldThreadingManager worldThreadingManager, ServerLevel serverLevel) {
