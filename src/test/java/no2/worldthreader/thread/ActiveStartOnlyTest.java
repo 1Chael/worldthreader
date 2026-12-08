@@ -50,12 +50,12 @@ class ActiveStartOnlyTest {
     }
 
     @Test
-    void oneLogLineAndChatPerChange() throws IOException {
+    void noActiveGameruleChangeMessage_orDeprecatedHook() throws IOException {
         String gamerule = Files.readString(GAMERULE_MIXIN);
-        assertTrue(gamerule.contains("worldthreader:active changed to")
-                        || gamerule.contains("takes effect after restart"),
-                "log line text");
-        assertTrue(gamerule.contains("sendSuccess") || gamerule.contains("sendSystemMessage"),
-                "chat message to player if straightforward");
+        String command = Files.readString(Path.of("src/main/java/no2/worldthreader/commands/WorldThreaderCommand.java"));
+        assertFalse(gamerule.contains("worldthreader$onActiveGameruleChanged"), "active-change message removed");
+        assertFalse(gamerule.contains("worldthreader:active changed"), "no active-change log");
+        assertFalse(gamerule.contains("takes effect after restart; running as"), "no legacy active-change chat");
+        assertTrue(command.contains("saved; takes effect after restart; currently running as"), "`/worldthreader active` reply");
     }
 }

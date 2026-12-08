@@ -3,6 +3,9 @@ Please report any issues you encounter to the [issue tracker of worldthreader](h
 
 
 ## Unreleased
+- **New `/worldthreader` command** (op level 2): `info`, `active`, `debug`, `stats`, `stats reset`, `stats <dimension>`, `watchdog`, `help`; snapshots + suggestions + inactive.
+- **Per-dimension + main timing stats**, always on, no per-tick allocation; rolling ~1200 + since-start; compute/barrier/exclusive + p95/EWMA; `stats reset`.
+- **Gamerule replacement:** `worldthreader:active` / `worldthreader:debug` removed (`worldthreader:active` retained read-only for one-time migration); `worldthreader:bounded_wait_seconds` removed. `config/worldthreader.json`: `activeAtStart`, `debug`, `boundedWaitSeconds`, `watchdogThresholdSeconds`. `/worldthreader active` saved next-start only; `debug` live. Legacy `worldthreader:active` read once only if no new config.
 - Fix `EntityReferenceCache.snapshot()` NPE on every `EntityReference` creation path; reject null cache publication; safe vanilla fallback + one rate-limited warning; regression tests. No Fix A/B.
 - Fix data races: scoreboard persistence; teleport inbox; thread startup; entity references.
 - Fix freeze: non-world threads no longer take exclusive access; Fix A warning names caller.

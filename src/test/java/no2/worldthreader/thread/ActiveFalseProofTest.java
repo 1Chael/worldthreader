@@ -7,22 +7,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * `worldthreader:active=false` proof: no WorldThreadingManager, no world threads, vanilla.
- * ModGameRules.ACTIVE default true; when active=false worldthreadingManager==null.
+ * `activeAtStart=false` proof: no WorldThreadingManager, no world threads, vanilla.
+ * `activeAtStart` defaults true; when active=false worldthreadingManager==null.
  */
 class ActiveFalseProofTest {
 
     @Test
-    void activeDefaultTrue_initialFalse_ruleNamesUnchanged() throws IOException {
-        String mod = Files.readString(Path.of("src/main/java/no2/worldthreader/init/ModGameRules.java"));
-        assertTrue(mod.contains("worldthreader\", \"active\"") || mod.contains("\"active\""));
-        assertTrue(mod.contains("ACTIVE = GameRuleBuilder.forBoolean(INITIAL_TRUE)"), "active default true");
-        assertTrue(mod.contains("DEBUG = GameRuleBuilder.forBoolean(INITIAL_FALSE)"), "debug default false");
-        assertTrue(mod.contains("INITIAL_TRUE = true"));
-        assertTrue(mod.contains("INITIAL_FALSE = false"));
+    void activeAtStart_defaultTrue_debug_defaultFalse_settingsNamesUnchanged() {
+        no2.worldthreader.common.WorldThreaderConfig config = no2.worldthreader.common.WorldThreaderConfig.defaults();
+        assertTrue(config.activeAtStart(), "activeAtStart default true");
+        assertFalse(config.debug(), "debug default false");
+        assertEquals(60, config.boundedWaitSeconds(), "boundedWaitSeconds default 60");
     }
 
     @Test

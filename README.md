@@ -21,15 +21,14 @@ installed on the client.
 
 ### Configuration
 
-To use the gamerules, you need the Fabric API. Without the Fabric API, Worldthreader will use the default settings.
+Settings live in `config/worldthreader.json`: `activeAtStart` (true), `debug` (false), `boundedWaitSeconds` (60),
+  `watchdogThresholdSeconds` (15). `/worldthreader` commands require Fabric API and op level 2.
 
-- `/gamerule worldthreader:active <true/false>` (default true) enables/disables the mod
+- `/worldthreader active [true|false]` (default true) saves whether multithreading starts enabled; restart required
 - `/gamerule worldthreader:additional_entity_tick_after_teleport <true/false>` (default false) enables/disables ticking
   entities immediately after teleporting from the main overworld to the nether or end to simulate the timings of vanilla
   portal use
-- `/gamerule worldthreader:debug <true/false>` (default false) enables/disables debug logging and illegal world access
-  detection. Use this to find issues, both correctness and performance related. If nothing shows up in the logs, that
-  only means that no issues were found, not that none can exist.
+- `/worldthreader debug [true|false]` (default false) toggles live per-server debug logging and diagnostic metrics.
 
 ---
 

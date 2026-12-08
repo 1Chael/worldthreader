@@ -13,3 +13,8 @@ Current `port/26.2`, Worldthreader 3.1.0 MC26.2. No push. `plan.md`.
 ## `EntityReferenceCache.snapshot()` hotfix
 - CONFIRMED NPE regression R-03 `6efdf20`; `<init>*`; all construction paths; cache null rejection; vanilla non-null fallback; checkCrossDimensionAccess containment.
 - Red tests verified on `HEAD`; full test suite **74/0**; corrected containment tests + targeted suite green. **Full `build`, jcstress, smoke, startup stress, `CONTROL-A`: NOT run / stopped**; full-build attempt killed. No Fix A/B; no new locks; no push; `plan.md`.
+
+## `/worldthreader`, per-dimension stats, config replacement
+- Command `/worldthreader info|active|debug|stats|stats reset|stats <dimension>|watchdog|help`, op2, suggestions, snapshots, inactive.
+- `DimensionStats` + `RollingWindow` + renderer; per-dim compute/barrier/exclusive + p95/EWMA + main; 1200 + totals; reset.
+- `WorldThreaderConfig` `config/worldthreader.json`; `activeAtStart`, `debug`, `boundedWaitSeconds`, `watchdogThresholdSeconds`; legacy `worldthreader:active` migration only; `worldthreader:active` read-only registration (conditional); `worldthreader:debug`, `worldthreader:bounded_wait_seconds` removed.
