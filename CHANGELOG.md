@@ -3,6 +3,7 @@ Please report any issues you encounter to the [issue tracker of worldthreader](h
 
 
 ## Unreleased
+- Verification `feat/commands-stats`: **88 test-METHODS / 0**; `clean build`; jcstress; smoke; startup stress once. `DimensionStats.recordTick` **32 ns + 0 B/op** measured; full per-tick `%` **UNVERIFIED**.
 - **New `/worldthreader` command** (op level 2): `info`, `active`, `debug`, `stats`, `stats reset`, `stats <dimension>`, `watchdog`, `help`; snapshots + suggestions + inactive.
 - **Per-dimension + main timing stats**, always on, no per-tick allocation; rolling ~1200 + since-start; compute/barrier/exclusive + p95/EWMA; `stats reset`.
 - **Gamerule replacement:** `worldthreader:active` / `worldthreader:debug` removed (`worldthreader:active` retained read-only for one-time migration); `worldthreader:bounded_wait_seconds` removed. `config/worldthreader.json`: `activeAtStart`, `debug`, `boundedWaitSeconds`, `watchdogThresholdSeconds`. `/worldthreader active` saved next-start only; `debug` live. Legacy `worldthreader:active` read once only if no new config.
