@@ -8,6 +8,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Thread-safe cache for {@code EntityReference.entity}.
@@ -22,12 +23,30 @@ import java.util.function.Predicate;
  */
 public final class EntityReferenceCache<T extends UniquelyIdentifyable> {
 
+    private static final Either<UUID, ?> EMPTY = Either.left(new UUID(0L, 0L));
+
     private final AtomicReference<Either<UUID, T>> published = new AtomicReference<>();
+    private final Supplier<Either<UUID, T>> vanillaSnapshot;
+
+    /** Standalone cache; production uses {@link #EntityReferenceCache(Supplier)}. */
+    public EntityReferenceCache() {
+        this(() -> null);
+    }
+
+    /**
+     * @param vanillaSnapshot reads vanilla's current field when the atomic mirror is empty
+     */
+    public EntityReferenceCache(Supplier<Either<UUID, T>> vanillaSnapshot) {
+        this.vanillaSnapshot = vanillaSnapshot == null ? () -> null : vanillaSnapshot;
+    }
 
     /**
      * Publishes the initial state. Called from the {@code EntityReference} constructor.
      */
     public void seed(Either<UUID, T> initial) {
+        if (initial == null) {
+            return; // reject null; keep any previous value
+        }
         this.published.set(initial);
     }
 
@@ -35,11 +54,26 @@ public final class EntityReferenceCache<T extends UniquelyIdentifyable> {
      * Re-publishes the state after vanilla resolved it (vanilla writes its own plain field).
      */
     public void refresh(Either<UUID, T> latest) {
+        if (latest == null) {
+            return; // reject null; keep any previous value
+        }
         this.published.set(latest);
     }
 
     public Either<UUID, T> snapshot() {
-        return this.published.get();
+        Either<UUID, T> current = this.published.get();
+        if (current != null) {
+            return current;
+        }
+
+        Either<UUID, T> vanilla = this.vanillaSnapshot.get();
+        if (vanilla != null) {
+            return vanilla;
+        }
+
+        @SuppressWarnings("unchecked")
+        Either<UUID, T> empty = (Either<UUID, T>) EMPTY;
+        return empty; // never return null
     }
 
     /**

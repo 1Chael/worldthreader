@@ -3,6 +3,7 @@ Please report any issues you encounter to the [issue tracker of worldthreader](h
 
 
 ## Unreleased
+- Fix `EntityReferenceCache.snapshot()` NPE on every `EntityReference` creation path; reject null cache publication; safe vanilla fallback + one rate-limited warning; regression tests. No Fix A/B.
 - Fix data races: scoreboard persistence; teleport inbox; thread startup; entity references.
 - Fix freeze: non-world threads no longer take exclusive access; Fix A warning names caller.
 - Crash cleanup: world threads release state on crash; startup construction order; uncaught-thread reporting.

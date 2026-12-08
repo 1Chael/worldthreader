@@ -6,6 +6,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.entity.UniquelyIdentifyable;
+import no2.worldthreader.WorldThreaderMod;
 import no2.worldthreader.common.mixin_support.EntityReferenceCache;
 import no2.worldthreader.common.mixin_support.interfaces.EntityReferenceExtended;
 import org.jspecify.annotations.Nullable;
@@ -32,14 +33,15 @@ public abstract class EntityReferenceMixin<StoredEntityType extends UniquelyIden
      * dimension threads can no longer publish a foreign-level entity into each other's cache.
      */
     @Unique
-    private final EntityReferenceCache<StoredEntityType> worldthreader$entityCache = new EntityReferenceCache<>();
+    private EntityReferenceCache<StoredEntityType> worldthreader$entityCache;
 
     @Shadow
     @Nullable
     protected abstract StoredEntityType resolve(@Nullable UniquelyIdentifyable entity, Class<StoredEntityType> clazz);
 
-    @Inject(method = "<init>", at = @At("RETURN"))
+    @Inject(method = "<init>*", at = @At("RETURN"))
     private void seedThreadsafeCache(CallbackInfo ci) {
+        this.worldthreader$entityCache = new EntityReferenceCache<>(() -> this.entity);
         this.worldthreader$entityCache.seed(this.entity);
     }
 
@@ -56,11 +58,37 @@ public abstract class EntityReferenceMixin<StoredEntityType extends UniquelyIden
             at = @At("HEAD")
     )
     private void checkCrossDimensionAccess(Level level, Class<StoredEntityType> class_, CallbackInfoReturnable<StoredEntityType> cir) {
-        Optional<StoredEntityType> right = this.worldthreader$entityCache.snapshot().right();
+        Optional<StoredEntityType> right;
+        try {
+            Either<UUID, StoredEntityType> snapshot = this.worldthreader$entityCache.snapshot();
+            if (snapshot == null) {
+                worldthreader$warnUnusableSnapshotOnce();
+                return; // vanilla getEntity(...) proceeds without Worldthreader's optional cross-dimension hint
+            }
+            right = snapshot.right();
+        } catch (RuntimeException exception) {
+            worldthreader$warnUnusableSnapshotOnce();
+            return; // containment only: vanilla access remains available
+        }
+
         if (level instanceof ServerLevel serverLevel && right.isPresent() && right.get() instanceof Entity e && e.level() != level) {
             serverLevel.getServer().getAllLevels();
         }
     }
+
+    @Unique
+    private void worldthreader$warnUnusableSnapshotOnce() {
+        if (worldthreader$snapshotWarned.compareAndSet(false, true)) {
+            worldthreader$warnSink.accept("Worldthreader EntityReference cache snapshot unusable; falling back to vanilla access");
+        }
+    }
+
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean worldthreader$snapshotWarned =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    @Unique
+    private static java.util.function.Consumer<String> worldthreader$warnSink = WorldThreaderMod.LOGGER::warn;
 
     @Override
     public boolean worldthreader$isEntityInSameDimension(Level level, Class<StoredEntityType> storedEntityType) {

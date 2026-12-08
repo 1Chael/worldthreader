@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -37,6 +38,53 @@ class EntityReferenceCacheTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+    }
+
+    @Test
+    void emptySnapshotIsNeverNull() {
+        EntityReferenceCache<FakeEntity> cache = new EntityReferenceCache<>();
+
+        assertNotNull(cache.snapshot());
+    }
+
+    @Test
+    void seedNullKeepsPreviousValue() {
+        EntityReferenceCache<FakeEntity> cache = new EntityReferenceCache<>();
+        cache.seed(Either.left(ID));
+        Either<UUID, FakeEntity> before = cache.snapshot();
+
+        cache.seed(null);
+
+        assertSame(before, cache.snapshot(), "seed(null) must keep the previous value, never publish null");
+    }
+
+    @Test
+    void refreshNullKeepsPreviousValue() {
+        EntityReferenceCache<FakeEntity> cache = new EntityReferenceCache<>();
+        cache.refresh(Either.left(ID));
+        Either<UUID, FakeEntity> before = cache.snapshot();
+
+        cache.refresh(null);
+
+        assertSame(before, cache.snapshot(), "refresh(null) must keep the previous value, never publish null");
+    }
+
+    @Test
+    void seedNullOnEmptyCacheStillSnapshotsNonNull() {
+        EntityReferenceCache<FakeEntity> cache = new EntityReferenceCache<>();
+
+        cache.seed(null);
+
+        assertNotNull(cache.snapshot());
+    }
+
+    @Test
+    void refreshNullOnEmptyCacheStillSnapshotsNonNull() {
+        EntityReferenceCache<FakeEntity> cache = new EntityReferenceCache<>();
+
+        cache.refresh(null);
+
+        assertNotNull(cache.snapshot());
     }
 
     @Test

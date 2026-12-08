@@ -8,4 +8,8 @@ Current `port/26.2`, Worldthreader 3.1.0 MC26.2. No push. `plan.md`.
 - **R-07..R-10** shared-state deeper verification + residual mod conflicts. 
 - **R-11..R-13** paused reliability/probes + bounded-wait follow-up. 
 - Non-participant threads (e.g. Ledger) see mid-tick; Fix A not expanding. 
-- DimThreads reforks not tested on MC26.2; S8 + perf not run. 
+- DimThreads reforks not tested on MC26.2; S8 + perf not run.
+
+## `EntityReferenceCache.snapshot()` hotfix
+- CONFIRMED NPE regression R-03 `6efdf20`; `<init>*`; all construction paths; cache null rejection; vanilla non-null fallback; checkCrossDimensionAccess containment.
+- Red tests verified on `HEAD`; full test suite **74/0**; corrected containment tests + targeted suite green. **Full `build`, jcstress, smoke, startup stress, `CONTROL-A`: NOT run / stopped**; full-build attempt killed. No Fix A/B; no new locks; no push; `plan.md`.
